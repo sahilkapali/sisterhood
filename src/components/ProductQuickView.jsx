@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   X,
   Heart,
@@ -12,68 +12,24 @@ import {
   Layers,
 } from "lucide-react";
 import { formatNpr } from "../utils/formatPrice.js";
-
-const SIZES = ["XS", "S", "M", "L", "XL"];
-
-const FIT_MEASUREMENTS_CM = [
-  { size: "XS", chest: "81", waist: "64", length: "114" },
-  { size: "S", chest: "86", waist: "69", length: "116" },
-  { size: "M", chest: "91", waist: "74", length: "118" },
-  { size: "L", chest: "97", waist: "80", length: "120" },
-  { size: "XL", chest: "103", waist: "86", length: "122" },
-];
+import {
+  FIT_MEASUREMENTS_CM,
+  formatMeasure,
+  extractSizes,
+  resolveInitialSize,
+  extractGallery,
+  extractShades,
+} from "../utils/productFitAndMedia.js";
 
 const SURFACE_BG = "#faf7f2";
 const SURFACE_ELEVATED = "#ffffff";
 const SURFACE_SOFT = "#f2ede4";
 const TEXT_PRIMARY = "#1f1a16";
-const TEXT_MUTED = "#5e554b";
-const GOLD_TEXT = "#8f6728";
+const TEXT_MUTED = "#595046";
+const GOLD_TEXT = "#76521b";
 const GOLD_FILL = "#d7ae68";
 const GOLD_DARK_TEXT = "#1a1510";
-const BORDER_SUBTLE = "rgba(143, 103, 40, 0.24)";
-
-function formatMeasure(cmValue, unit) {
-  const num = Number(cmValue);
-  if (Number.isNaN(num)) return cmValue;
-  if (unit === "in") {
-    return `${(num / 2.54).toFixed(1)}"`;
-  }
-  return `${num} cm`;
-}
-
-function extractGallery(product) {
-  if (!product) return [];
-  const raw = [
-    product.image,
-    ...(Array.isArray(product.images) ? product.images : []),
-    ...(Array.isArray(product.gallery) ? product.gallery : []),
-    ...(Array.isArray(product.angles) ? product.angles : []),
-  ]
-    .map((entry) => (typeof entry === "string" ? entry : entry?.url || entry?.src))
-    .filter(Boolean);
-
-  return [...new Set(raw)];
-}
-
-function extractShades(product) {
-  if (!product) return [];
-  const list = product.colors || product.shades || product.variants || [];
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((item, idx) => {
-      if (typeof item === "string") {
-        return { id: `${item}-${idx}`, name: item, swatch: null, image: null };
-      }
-      return {
-        id: item.id || item.name || `shade-${idx}`,
-        name: item.name || item.label || `Shade ${idx + 1}`,
-        swatch: item.hex || item.color || null,
-        image: item.image || item.url || null,
-      };
-    })
-    .filter((s) => Boolean(s.name));
-}
+const BORDER_SUBTLE = "rgba(118, 82, 27, 0.24)";
 
 export default function ProductQuickView({
   product,
@@ -85,16 +41,21 @@ export default function ProductQuickView({
 }) {
   const gallery = useMemo(() => extractGallery(product), [product]);
   const shades = useMemo(() => extractShades(product), [product]);
+  const sizes = useMemo(() => extractSizes(product), [product]);
 
   const [selectedSize, setSelectedSize] = useState("M");
   const [selectedShade, setSelectedShade] = useState("");
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [showFitGuide, setShowFitGuide] = useState(false);
-  const [unit, setUnit] = useState("cm"); // 'cm' | 'in'
+  const [unit, setUnit] = useState("cm");
+
+  const dialogRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (!product) return;
-    setSelectedSize(product.defaultSize || "M");
+    setSelectedSize(resolveInitialSize(product));
     setActiveImageIdx(0);
     setShowFitGuide(false);
     const initialShades = extractShades(product);
@@ -103,31 +64,68 @@ export default function ProductQuickView({
 
   useEffect(() => {
     if (!product) return;
+
+    const previousFocus = document.activeElement;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
+    const focusTimer = setTimeout(() => {
+      closeBtnRef.current?.focus();
+    }, 60);
+
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         onClose?.();
-      } else if (e.key === "ArrowRight" && gallery.length > 1) {
+        return;
+      }
+
+      if (e.key === "ArrowRight" && gallery.length > 1) {
         setActiveImageIdx((prev) => (prev + 1) % gallery.length);
-      } else if (e.key === "ArrowLeft" && gallery.length > 1) {
+        return;
+      }
+
+      if (e.key === "ArrowLeft" && gallery.length > 1) {
         setActiveImageIdx(
           (prev) => (prev - 1 + gallery.length) % gallery.length
         );
+        return;
+      }
+
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
+      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus?.();
     };
   }, [product, onClose, gallery.length]);
 
   const activeImage = gallery[activeImageIdx] || product?.image || "";
   const fabricNote =
     product?.fabric ||
+    product?.composition ||
     product?.material ||
     "Hand-loomed silk & fine cashmere blend crafted in small Kathmandu Valley batches.";
   const careNote =
@@ -137,15 +135,18 @@ export default function ProductQuickView({
     product?.fitNote ||
     "Relaxed, fluid drape with unhurried movement. Take your usual size for an easy silhouette, or size down for a closer line.";
 
-  const handleSelectShade = (shadeObj) => {
-    setSelectedShade(shadeObj.name);
-    if (shadeObj.image) {
-      const idx = gallery.indexOf(shadeObj.image);
-      if (idx >= 0) {
-        setActiveImageIdx(idx);
+  const handleSelectShade = useCallback(
+    (shadeObj) => {
+      setSelectedShade(shadeObj.name);
+      if (shadeObj.image) {
+        const idx = gallery.indexOf(shadeObj.image);
+        if (idx >= 0) {
+          setActiveImageIdx(idx);
+        }
       }
-    }
-  };
+    },
+    [gallery]
+  );
 
   return (
     <AnimatePresence>
@@ -155,13 +156,14 @@ export default function ProductQuickView({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0.12 : 0.22 }}
           onClick={onClose}
           style={{
             position: "fixed",
             inset: 0,
-            zIndex: 1350,
-            backgroundColor: "rgba(20, 16, 12, 0.55)",
-            backdropFilter: "blur(4px)",
+            zIndex: "var(--z-modal, 1200)",
+            backgroundColor: "rgba(20, 16, 12, 0.58)",
+            backdropFilter: "blur(5px)",
             display: "grid",
             placeItems: "center",
             padding: "16px",
@@ -169,28 +171,42 @@ export default function ProductQuickView({
           }}
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={product.name}
-            initial={{ opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            transition={{ duration: 0.24 }}
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 16, scale: 0.98 }
+            }
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { opacity: 1, y: 0, scale: 1 }
+            }
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 12, scale: 0.98 }
+            }
+            transition={{ duration: prefersReducedMotion ? 0.12 : 0.24 }}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "100%",
-              maxWidth: "860px",
+              maxWidth: "880px",
               maxHeight: "90dvh",
               overflowY: "auto",
               backgroundColor: SURFACE_BG,
               color: TEXT_PRIMARY,
               border: `1px solid ${BORDER_SUBTLE}`,
-              borderRadius: "10px",
-              boxShadow: "0 24px 60px rgba(20, 16, 12, 0.28)",
+              borderRadius: "12px",
+              boxShadow: "0 28px 68px rgba(20, 16, 12, 0.3)",
               position: "relative",
             }}
           >
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               aria-label="Close quick view"
@@ -201,8 +217,10 @@ export default function ProductQuickView({
                 marginRight: "14px",
                 marginTop: "14px",
                 zIndex: 4,
-                width: "34px",
-                height: "34px",
+                minWidth: "40px",
+                minHeight: "40px",
+                width: "40px",
+                height: "40px",
                 borderRadius: "50%",
                 border: `1px solid ${BORDER_SUBTLE}`,
                 background: SURFACE_ELEVATED,
@@ -210,26 +228,30 @@ export default function ProductQuickView({
                 display: "grid",
                 placeItems: "center",
                 cursor: "pointer",
+                boxShadow: "0 4px 12px rgba(20, 16, 12, 0.08)",
               }}
             >
-              <X size={17} />
+              <X size={17} aria-hidden="true" />
             </button>
 
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
-                gap: "24px",
+                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                gap: "26px",
                 padding: "24px",
                 clear: "both",
               }}
             >
-              {/* Left Column: Main Preview + Angle Thumbnails */}
               <div style={{ display: "grid", gap: "10px", alignContent: "start" }}>
                 <div style={{ position: "relative" }}>
                   <img
                     src={activeImage}
                     alt={`${product.name} view ${activeImageIdx + 1}`}
+                    width={600}
+                    height={800}
+                    loading="eager"
+                    decoding="async"
                     style={{
                       width: "100%",
                       aspectRatio: "3 / 4",
@@ -245,18 +267,19 @@ export default function ProductQuickView({
                         position: "absolute",
                         bottom: "10px",
                         right: "10px",
-                        padding: "4px 9px",
+                        padding: "4px 10px",
                         borderRadius: "999px",
-                        background: "rgba(250, 247, 242, 0.92)",
+                        background: "rgba(250, 247, 242, 0.94)",
                         border: `1px solid ${BORDER_SUBTLE}`,
-                        fontSize: "0.7rem",
+                        fontSize: "0.72rem",
+                        fontWeight: 500,
                         color: TEXT_PRIMARY,
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "5px",
                       }}
                     >
-                      <Layers size={12} />
+                      <Layers size={12} aria-hidden="true" />
                       <span>
                         {activeImageIdx + 1} / {gallery.length}
                       </span>
@@ -278,9 +301,11 @@ export default function ProductQuickView({
                         <button
                           key={`${imgUrl}-${idx}`}
                           type="button"
+                          aria-pressed={isCurrent}
                           onClick={() => setActiveImageIdx(idx)}
                           aria-label={`Inspect angle ${idx + 1} of ${product.name}`}
                           style={{
+                            minHeight: "44px",
                             padding: 0,
                             borderRadius: "6px",
                             overflow: "hidden",
@@ -289,13 +314,17 @@ export default function ProductQuickView({
                             }`,
                             background: SURFACE_ELEVATED,
                             cursor: "pointer",
-                            opacity: isCurrent ? 1 : 0.75,
+                            opacity: isCurrent ? 1 : 0.76,
                             aspectRatio: "3 / 4",
                           }}
                         >
                           <img
                             src={imgUrl}
                             alt=""
+                            width={140}
+                            height={186}
+                            loading="lazy"
+                            decoding="async"
                             style={{
                               width: "100%",
                               height: "100%",
@@ -310,7 +339,6 @@ export default function ProductQuickView({
                 )}
               </div>
 
-              {/* Right Column: Details, Shade, Size & Fit, Care, Actions */}
               <div
                 style={{
                   display: "flex",
@@ -322,7 +350,7 @@ export default function ProductQuickView({
                   <span
                     style={{
                       display: "block",
-                      fontSize: "0.7rem",
+                      fontSize: "0.72rem",
                       letterSpacing: "0.14em",
                       textTransform: "uppercase",
                       color: GOLD_TEXT,
@@ -337,7 +365,7 @@ export default function ProductQuickView({
                   <h2
                     style={{
                       margin: 0,
-                      fontSize: "1.4rem",
+                      fontSize: "1.45rem",
                       fontWeight: 600,
                       color: TEXT_PRIMARY,
                     }}
@@ -347,7 +375,7 @@ export default function ProductQuickView({
                   <p
                     style={{
                       margin: "6px 0 0",
-                      fontSize: "1.05rem",
+                      fontSize: "1.08rem",
                       fontWeight: 600,
                       color: GOLD_TEXT,
                     }}
@@ -360,8 +388,8 @@ export default function ProductQuickView({
                   <p
                     style={{
                       margin: 0,
-                      fontSize: "0.86rem",
-                      lineHeight: 1.55,
+                      fontSize: "0.88rem",
+                      lineHeight: 1.58,
                       color: TEXT_MUTED,
                     }}
                   >
@@ -369,12 +397,11 @@ export default function ProductQuickView({
                   </p>
                 )}
 
-                {/* Optional Color / Shade Selector */}
                 {shades.length > 0 && (
                   <div style={{ display: "grid", gap: "8px" }}>
                     <span
                       style={{
-                        fontSize: "0.72rem",
+                        fontSize: "0.74rem",
                         fontWeight: 600,
                         letterSpacing: "0.12em",
                         textTransform: "uppercase",
@@ -393,8 +420,10 @@ export default function ProductQuickView({
                           <button
                             key={s.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => handleSelectShade(s)}
                             style={{
+                              minHeight: "40px",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: "7px",
@@ -407,13 +436,14 @@ export default function ProductQuickView({
                                 active ? GOLD_TEXT : BORDER_SUBTLE
                               }`,
                               background: active
-                                ? "rgba(215, 174, 104, 0.22)"
+                                ? "rgba(215, 174, 104, 0.24)"
                                 : SURFACE_ELEVATED,
                               color: TEXT_PRIMARY,
                             }}
                           >
                             {s.swatch && (
                               <span
+                                aria-hidden="true"
                                 style={{
                                   width: "12px",
                                   height: "12px",
@@ -432,18 +462,18 @@ export default function ProductQuickView({
                   </div>
                 )}
 
-                {/* Size Selector + Expandable Fit Guide */}
                 <div style={{ display: "grid", gap: "8px" }}>
                   <div
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
+                      gap: "8px",
                     }}
                   >
                     <span
                       style={{
-                        fontSize: "0.72rem",
+                        fontSize: "0.74rem",
                         fontWeight: 600,
                         letterSpacing: "0.12em",
                         textTransform: "uppercase",
@@ -458,42 +488,46 @@ export default function ProductQuickView({
 
                     <button
                       type="button"
+                      aria-expanded={showFitGuide}
                       onClick={() => setShowFitGuide((prev) => !prev)}
                       style={{
+                        minHeight: "40px",
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "5px",
                         background: "transparent",
                         border: "none",
                         color: GOLD_TEXT,
-                        fontSize: "0.76rem",
+                        fontSize: "0.78rem",
                         fontWeight: 600,
                         cursor: "pointer",
-                        padding: 0,
+                        padding: "0 4px",
                       }}
                     >
-                      <Ruler size={14} />
+                      <Ruler size={14} aria-hidden="true" />
                       <span>Size &amp; Fit Guide</span>
                       {showFitGuide ? (
-                        <ChevronUp size={14} />
+                        <ChevronUp size={14} aria-hidden="true" />
                       ) : (
-                        <ChevronDown size={14} />
+                        <ChevronDown size={14} aria-hidden="true" />
                       )}
                     </button>
                   </div>
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    {SIZES.map((sz) => {
+                    {sizes.map((sz) => {
                       const active = selectedSize === sz;
                       return (
                         <button
                           key={sz}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setSelectedSize(sz)}
                           style={{
                             minWidth: "44px",
-                            height: "36px",
-                            padding: "0 10px",
+                            minHeight: "40px",
+                            height: "40px",
+                            padding: "0 12px",
                             borderRadius: "6px",
                             fontSize: "0.8rem",
                             fontWeight: active ? 600 : 500,
@@ -533,7 +567,7 @@ export default function ProductQuickView({
                       >
                         <span
                           style={{
-                            fontSize: "0.72rem",
+                            fontSize: "0.74rem",
                             fontWeight: 600,
                             letterSpacing: "0.1em",
                             textTransform: "uppercase",
@@ -548,11 +582,13 @@ export default function ProductQuickView({
                             <button
                               key={u}
                               type="button"
+                              aria-pressed={unit === u}
                               onClick={() => setUnit(u)}
                               style={{
-                                padding: "3px 8px",
+                                minHeight: "36px",
+                                padding: "4px 10px",
                                 borderRadius: "4px",
-                                fontSize: "0.7rem",
+                                fontSize: "0.74rem",
                                 fontWeight: 600,
                                 textTransform: "uppercase",
                                 cursor: "pointer",
@@ -576,7 +612,7 @@ export default function ProductQuickView({
                           style={{
                             width: "100%",
                             borderCollapse: "collapse",
-                            fontSize: "0.75rem",
+                            fontSize: "0.76rem",
                           }}
                         >
                           <thead>
@@ -587,10 +623,18 @@ export default function ProductQuickView({
                                 textAlign: "left",
                               }}
                             >
-                              <th style={{ padding: "5px 4px" }}>Size</th>
-                              <th style={{ padding: "5px 4px" }}>Bust/Chest</th>
-                              <th style={{ padding: "5px 4px" }}>Waist</th>
-                              <th style={{ padding: "5px 4px" }}>Length</th>
+                              <th scope="col" style={{ padding: "5px 4px" }}>
+                                Size
+                              </th>
+                              <th scope="col" style={{ padding: "5px 4px" }}>
+                                Bust/Chest
+                              </th>
+                              <th scope="col" style={{ padding: "5px 4px" }}>
+                                Waist
+                              </th>
+                              <th scope="col" style={{ padding: "5px 4px" }}>
+                                Length
+                              </th>
                             </tr>
                           </thead>
                           <tbody>
@@ -601,7 +645,7 @@ export default function ProductQuickView({
                                   key={row.size}
                                   style={{
                                     borderBottom:
-                                      "1px solid rgba(143, 103, 40, 0.12)",
+                                      "1px solid rgba(118, 82, 27, 0.14)",
                                     color: isSelected
                                       ? GOLD_TEXT
                                       : TEXT_PRIMARY,
@@ -630,9 +674,9 @@ export default function ProductQuickView({
                       <p
                         style={{
                           margin: 0,
-                          fontSize: "0.74rem",
+                          fontSize: "0.76rem",
                           color: TEXT_MUTED,
-                          lineHeight: 1.45,
+                          lineHeight: 1.48,
                         }}
                       >
                         {fitNote}
@@ -641,7 +685,6 @@ export default function ProductQuickView({
                   )}
                 </div>
 
-                {/* Fabric & Care Notes */}
                 <div
                   style={{
                     padding: "12px",
@@ -650,7 +693,7 @@ export default function ProductQuickView({
                     background: SURFACE_ELEVATED,
                     display: "grid",
                     gap: "6px",
-                    fontSize: "0.76rem",
+                    fontSize: "0.78rem",
                   }}
                 >
                   <div
@@ -660,25 +703,24 @@ export default function ProductQuickView({
                       gap: "6px",
                       color: GOLD_TEXT,
                       fontWeight: 600,
-                      fontSize: "0.7rem",
+                      fontSize: "0.72rem",
                       letterSpacing: "0.1em",
                       textTransform: "uppercase",
                     }}
                   >
-                    <Sparkles size={13} />
+                    <Sparkles size={13} aria-hidden="true" />
                     <span>Fabric &amp; Atelier Care</span>
                   </div>
                   <p
-                    style={{ margin: 0, color: TEXT_PRIMARY, lineHeight: 1.45 }}
+                    style={{ margin: 0, color: TEXT_PRIMARY, lineHeight: 1.48 }}
                   >
                     <strong>Weave:</strong> {fabricNote}
                   </p>
-                  <p style={{ margin: 0, color: TEXT_MUTED, lineHeight: 1.45 }}>
+                  <p style={{ margin: 0, color: TEXT_MUTED, lineHeight: 1.48 }}>
                     <strong>Care:</strong> {careNote}
                   </p>
                 </div>
 
-                {/* Primary Actions */}
                 <div
                   style={{
                     display: "flex",
@@ -686,8 +728,9 @@ export default function ProductQuickView({
                     marginTop: "4px",
                   }}
                 >
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                     onClick={() => {
                       onAddToBag?.(product, {
                         size: selectedSize,
@@ -699,6 +742,7 @@ export default function ProductQuickView({
                     }}
                     style={{
                       flex: 1,
+                      minHeight: "42px",
                       padding: "11px 16px",
                       borderRadius: "6px",
                       border: "none",
@@ -715,17 +759,21 @@ export default function ProductQuickView({
                       cursor: "pointer",
                     }}
                   >
-                    <ShoppingBag size={15} />
+                    <ShoppingBag size={15} aria-hidden="true" />
                     <span>Add to Bag</span>
-                  </button>
+                  </motion.button>
 
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
                     onClick={() => onToggleWishlist?.(product)}
                     aria-label={
                       isWishlisted ? "Remove from wishlist" : "Save to wishlist"
                     }
+                    aria-pressed={Boolean(isWishlisted)}
                     style={{
+                      minWidth: "42px",
+                      minHeight: "42px",
                       width: "42px",
                       height: "42px",
                       borderRadius: "6px",
@@ -743,8 +791,9 @@ export default function ProductQuickView({
                     <Heart
                       size={17}
                       fill={isWishlisted ? GOLD_FILL : "none"}
+                      aria-hidden="true"
                     />
-                  </button>
+                  </motion.button>
                 </div>
 
                 {onViewFullDetails && (
@@ -752,6 +801,7 @@ export default function ProductQuickView({
                     type="button"
                     onClick={() => onViewFullDetails(product)}
                     style={{
+                      minHeight: "40px",
                       background: "transparent",
                       border: "none",
                       color: TEXT_MUTED,
@@ -765,7 +815,7 @@ export default function ProductQuickView({
                     }}
                   >
                     <span>View full atelier piece page</span>
-                    <ArrowUpRight size={14} />
+                    <ArrowUpRight size={14} aria-hidden="true" />
                   </button>
                 )}
               </div>

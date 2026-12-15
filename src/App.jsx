@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import Navbar from "./components/Navbar.jsx";
 import Home from "./pages/Home.jsx";
+import Collections from "./pages/collections.jsx";
 import ProductDetails from "./pages/ProductDetails.jsx";
 import ProductQuickView from "./components/ProductQuickView.jsx";
 import CartDrawer from "./components/CartDrawer.jsx";
@@ -15,14 +16,25 @@ import { useWishlist } from "./hooks/useWishlist.js";
 import { useAuth } from "./hooks/useAuth.js";
 import { CheckCircle2 } from "lucide-react";
 
-const VALID_FILTERS = ["All", "Women", "Men"];
+const VALID_FILTERS = [
+  "All",
+  "Women",
+  "Men",
+  "Accessories",
+  "Footwear",
+  "Signature",
+];
 
-function parseInitialHash() {
-  if (typeof window === "undefined") {
-    return { view: "home", filter: "All", product: null, scrollTop: true };
-  }
+function normalizeFilterValue(candidate = "All") {
+  if (!candidate) return "All";
+  const matched = VALID_FILTERS.find(
+    (f) => f.toLowerCase() === String(candidate).trim().toLowerCase()
+  );
+  return matched || String(candidate).trim() || "All";
+}
 
-  const raw = decodeURIComponent(window.location.hash || "").replace(/^#\/?/, "");
+function parseHashRoute(hashStr = "") {
+  const raw = decodeURIComponent(hashStr).replace(/^#\/?/, "");
   if (!raw || raw === "home") {
     return { view: "home", filter: "All", product: null, scrollTop: true };
   }
@@ -40,19 +52,32 @@ function parseInitialHash() {
     const pieceId = raw.slice("piece/".length).trim();
     const matched = PRODUCTS.find((p) => String(p.id) === pieceId);
     if (matched) {
-      return { view: "product", filter: "All", product: matched, scrollTop: true };
+      return {
+        view: "product",
+        filter: "All",
+        product: matched,
+        scrollTop: true,
+      };
     }
+  }
+
+  if (raw.startsWith("archive")) {
+    const parts = raw.split("/");
+    const candidate = parts[1] || "All";
+    return {
+      view: "collections",
+      filter: normalizeFilterValue(candidate),
+      product: null,
+      scrollTop: true,
+    };
   }
 
   if (raw.startsWith("collections")) {
     const parts = raw.split("/");
     const candidate = parts[1] || "All";
-    const normalized =
-      VALID_FILTERS.find((f) => f.toLowerCase() === candidate.toLowerCase()) ||
-      "All";
     return {
       view: "home",
-      filter: normalized,
+      filter: normalizeFilterValue(candidate),
       product: null,
       sectionId: "home-collections",
     };
@@ -70,9 +95,15 @@ function setHashSafely(nextHash) {
 }
 
 export default function App() {
-  const initialState = parseInitialHash();
+  const initialState = useMemo(
+    () =>
+      typeof window === "undefined"
+        ? { view: "home", filter: "All", product: null, scrollTop: true }
+        : parseHashRoute(window.location.hash || ""),
+    []
+  );
 
-  const [activeView, setActiveView] = useState(initialState.view); // 'home' | 'product'
+  const [activeView, setActiveView] = useState(initialState.view); // 'home' | 'collections' | 'product'
   const [activeFilter, setActiveFilter] = useState(initialState.filter);
   const [selectedProduct, setSelectedProduct] = useState(initialState.product);
   const [quickViewProduct, setQuickViewProduct] = useState(null);
@@ -83,6 +114,9 @@ export default function App() {
   const [pendingScroll, setPendingScroll] = useState(() => {
     if (initialState.sectionId) {
       return { id: initialState.sectionId, behavior: "auto" };
+    }
+    if (initialState.scrollTop) {
+      return { topOnly: true, behavior: "auto" };
     }
     return null;
   });
@@ -97,6 +131,7 @@ export default function App() {
   const cart = useCart();
   const wishlist = useWishlist();
   const auth = useAuth();
+  const prefersReducedMotion = useReducedMotion();
 
   const triggerToast = useCallback((message) => {
     setToastMessage(message);
@@ -108,13 +143,21 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Execute queued scroll once the target view/element is mounted
   useEffect(() => {
     if (!pendingScroll) return;
 
     if (pendingScroll.topOnly) {
-      if (activeView === "home" || activeView === "product") {
-        window.scrollTo({ top: 0, behavior: pendingScroll.behavior || "smooth" });
+      if (
+        activeView === "home" ||
+        activeView === "collections" ||
+        activeView === "product"
+      ) {
+        window.scrollTo({
+          top: 0,
+          behavior: prefersReducedMotion
+            ? "auto"
+            : pendingScroll.behavior || "smooth",
+        });
         setPendingScroll(null);
       }
       return;
@@ -131,10 +174,13 @@ export default function App() {
       const el = document.getElementById(pendingScroll.id);
       if (el) {
         const headerOffset = 76;
-        const elementPosition = el.getBoundingClientRect().top + window.scrollY;
+        const elementPosition =
+          el.getBoundingClientRect().top + window.scrollY;
         window.scrollTo({
           top: Math.max(0, elementPosition - headerOffset),
-          behavior: pendingScroll.behavior || "smooth",
+          behavior: prefersReducedMotion
+            ? "auto"
+            : pendingScroll.behavior || "smooth",
         });
         setPendingScroll(null);
         return;
@@ -153,17 +199,22 @@ export default function App() {
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [activeView, pendingScroll]);
+  }, [activeView, pendingScroll, prefersReducedMotion]);
 
-  // Support browser Back / Forward hash changes
   useEffect(() => {
     const handleHashChange = () => {
-      const parsed = parseInitialHash();
+      const parsed = parseHashRoute(window.location.hash || "");
       setActiveFilter(parsed.filter);
 
       if (parsed.view === "product" && parsed.product) {
         setSelectedProduct(parsed.product);
         setActiveView("product");
+        setPendingScroll({ topOnly: true, behavior: "smooth" });
+        return;
+      }
+
+      if (parsed.view === "collections") {
+        setActiveView("collections");
         setPendingScroll({ topOnly: true, behavior: "smooth" });
         return;
       }
@@ -180,37 +231,35 @@ export default function App() {
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
-  const handleFilterChange = (nextFilter) => {
-    const normalized = VALID_FILTERS.includes(nextFilter) ? nextFilter : "All";
+  const handleFilterChange = useCallback((nextFilter) => {
+    const normalized = normalizeFilterValue(nextFilter);
     setActiveFilter(normalized);
     setHashSafely(`#collections/${normalized}`);
-  };
+  }, []);
 
-  const handleNavigate = (destination, options = {}) => {
-    if (destination === "home") {
-      setActiveView("home");
-      setHashSafely("#home");
-      if (options.sectionId) {
-        setPendingScroll({ id: options.sectionId, behavior: "smooth" });
-      } else {
-        setPendingScroll({ topOnly: true, behavior: "smooth" });
-      }
+  const handleNavigate = useCallback((nextView, payload = {}) => {
+    if (nextView === "archive") {
+      const normalized = normalizeFilterValue(payload?.filter || "All");
+      setActiveView("collections");
+      setActiveFilter(normalized);
+      setHashSafely(`#archive/${normalized}`);
+      setPendingScroll({ topOnly: true, behavior: "smooth" });
       return;
     }
 
     if (
-      destination === "collections" ||
-      destination === "men" ||
-      destination === "women"
+      nextView === "collections" ||
+      nextView === "men" ||
+      nextView === "women"
     ) {
-      const nextFilter =
-        destination === "men"
+      const rawFilter =
+        nextView === "men"
           ? "Men"
-          : destination === "women"
+          : nextView === "women"
             ? "Women"
-            : options.filter || "All";
+            : payload?.filter || "All";
 
-      const normalized = VALID_FILTERS.includes(nextFilter) ? nextFilter : "All";
+      const normalized = normalizeFilterValue(rawFilter);
       setActiveFilter(normalized);
       setActiveView("home");
       setHashSafely(`#collections/${normalized}`);
@@ -218,68 +267,110 @@ export default function App() {
       return;
     }
 
-    if (destination === "about" || destination === "contact") {
+    if (nextView === "home") {
+      setActiveView("home");
+      setHashSafely("#home");
+      if (payload?.scrollTarget || payload?.sectionId) {
+        setPendingScroll({
+          id: payload.scrollTarget || payload.sectionId,
+          behavior: "smooth",
+        });
+      } else {
+        setPendingScroll({ topOnly: true, behavior: "smooth" });
+      }
+      return;
+    }
+
+    if (nextView === "about" || nextView === "contact") {
       setActiveView("home");
       setHashSafely("#about");
       setPendingScroll({ id: "maison-footer", behavior: "smooth" });
     }
-  };
+  }, []);
 
-  const handleOpenProduct = (product) => {
+  const handleNavigateCollections = useCallback(
+    (filter = "All") => {
+      handleNavigate("archive", { filter: filter || "All" });
+    },
+    [handleNavigate]
+  );
+
+  const handleOpenProduct = useCallback((product) => {
     if (!product) return;
     setSelectedProduct(product);
     setActiveView("product");
     setHashSafely(`#piece/${encodeURIComponent(String(product.id))}`);
     setPendingScroll({ topOnly: true, behavior: "smooth" });
-  };
+  }, []);
 
-  const handleAddToBag = (product, options = {}) => {
-    cart.addItem(product, options);
-    triggerToast(`Added "${product.name}" to your Sisterhood Bag`);
-  };
+  const handleAddToBag = useCallback(
+    (product, options = {}) => {
+      if (!product) return;
+      cart.addItem(product, options);
+      triggerToast(`Added "${product.name}" to your Sisterhood Bag`);
+    },
+    [cart, triggerToast]
+  );
 
-  const handleToggleWishlist = (product) => {
-    const alreadySaved = wishlist.isWishlisted(product.id);
-    wishlist.toggleWishlist(product.id);
-    triggerToast(
-      alreadySaved
-        ? `Removed "${product.name}" from Wishlist`
-        : `Saved "${product.name}" to Wishlist`
-    );
-  };
+  const handleToggleWishlist = useCallback(
+    (product) => {
+      if (!product) return;
+      const alreadySaved = wishlist.isWishlisted(product.id);
+      wishlist.toggleWishlist(product.id);
+      triggerToast(
+        alreadySaved
+          ? `Removed "${product.name}" from Wishlist`
+          : `Saved "${product.name}" to Wishlist`
+      );
+    },
+    [wishlist, triggerToast]
+  );
 
-  const finalizeOrder = () => {
+  const finalizeOrder = useCallback(() => {
     const orderNum = `SH-${Math.floor(100000 + Math.random() * 900000)}`;
     setPendingCheckout(null);
     cart.clearCart();
     setIsCartOpen(false);
     triggerToast(`Sisterhood Atelier Order ${orderNum} placed`);
-  };
+  }, [cart, triggerToast]);
 
-  const handleRequireAuthForOrder = (draftOrder) => {
+  const handleRequireAuthForOrder = useCallback((draftOrder) => {
     setPendingCheckout(draftOrder);
     setAuthModal({
       open: true,
       mode: "login",
       requireForOrder: true,
     });
-  };
+  }, []);
 
-  const handleAuthSuccess = (mode, payload) => {
-    const result =
-      mode === "register" ? auth.register(payload) : auth.login(payload);
-    if (!result.ok) {
+  const handleAuthSuccess = useCallback(
+    (mode, payload) => {
+      const result =
+        mode === "register" ? auth.register(payload) : auth.login(payload);
+      if (!result.ok) {
+        return result;
+      }
+
+      setAuthModal({ open: false, mode: "login", requireForOrder: false });
+      if (pendingCheckout) {
+        finalizeOrder();
+      } else {
+        triggerToast(`Welcome, ${result.user.name}`);
+      }
       return result;
-    }
+    },
+    [auth, pendingCheckout, finalizeOrder, triggerToast]
+  );
 
-    setAuthModal({ open: false, mode: "login", requireForOrder: false });
-    if (pendingCheckout) {
-      finalizeOrder();
-    } else {
-      triggerToast(`Welcome, ${result.user.name}`);
-    }
-    return result;
-  };
+  const relatedProducts = useMemo(() => {
+    if (!selectedProduct) return [];
+    return PRODUCTS.filter(
+      (p) =>
+        p.id !== selectedProduct.id &&
+        (p.gender === selectedProduct.gender ||
+          p.category === selectedProduct.category)
+    ).slice(0, 4);
+  }, [selectedProduct]);
 
   return (
     <div className="app-shell">
@@ -307,16 +398,39 @@ export default function App() {
           {activeView === "home" && (
             <motion.div
               key="view-home"
-              initial={{ opacity: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0.12 : 0.3 }}
             >
               <Home
                 products={PRODUCTS}
                 activeFilter={activeFilter}
                 onFilterChange={handleFilterChange}
+                onOpenProduct={handleOpenProduct}
+                onQuickView={setQuickViewProduct}
+                onAddToBag={handleAddToBag}
+                onToggleWishlist={handleToggleWishlist}
+                isWishlisted={wishlist.isWishlisted}
+                onNavigateCollections={handleNavigateCollections}
                 onNavigate={handleNavigate}
+              />
+            </motion.div>
+          )}
+
+          {activeView === "collections" && (
+            <motion.div
+              key="view-collections"
+              initial={
+                prefersReducedMotion ? false : { opacity: 0, y: 12 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0.12 : 0.3 }}
+            >
+              <Collections
+                products={PRODUCTS}
+                initialFilter={activeFilter}
                 onOpenProduct={handleOpenProduct}
                 onQuickView={setQuickViewProduct}
                 onAddToBag={handleAddToBag}
@@ -329,19 +443,16 @@ export default function App() {
           {activeView === "product" && selectedProduct && (
             <motion.div
               key={`view-product-${selectedProduct.id}`}
-              initial={{ opacity: 0, y: 16 }}
+              initial={
+                prefersReducedMotion ? false : { opacity: 0, y: 16 }
+              }
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0.12 : 0.3 }}
             >
               <ProductDetails
                 product={selectedProduct}
-                relatedProducts={PRODUCTS.filter(
-                  (p) =>
-                    p.id !== selectedProduct.id &&
-                    (p.gender === selectedProduct.gender ||
-                      p.category === selectedProduct.category)
-                ).slice(0, 4)}
+                relatedProducts={relatedProducts}
                 onBack={() =>
                   handleNavigate("collections", { filter: activeFilter })
                 }
@@ -359,9 +470,7 @@ export default function App() {
 
       <Footer
         onNavigate={handleNavigate}
-        onNavigateCollections={(filter) =>
-          handleNavigate("collections", { filter })
-        }
+        onNavigateCollections={handleNavigateCollections}
       />
 
       <ProductQuickView
@@ -437,12 +546,15 @@ export default function App() {
       <AnimatePresence>
         {toastMessage && (
           <motion.div
+            role="status"
+            aria-live="polite"
             className="maison-toast"
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+            transition={{ duration: prefersReducedMotion ? 0.12 : 0.22 }}
           >
-            <CheckCircle2 size={16} className="toast-icon" />
+            <CheckCircle2 size={16} className="toast-icon" aria-hidden="true" />
             <span>{toastMessage}</span>
           </motion.div>
         )}

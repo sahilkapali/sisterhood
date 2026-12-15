@@ -1,22 +1,22 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { SlidersHorizontal, RotateCcw } from 'lucide-react';
-import ProductCard from './ProductCard.jsx';
+import React, { useState, useMemo } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { SlidersHorizontal, RotateCcw } from "lucide-react";
+import ProductCard from "./ProductCard.jsx";
 
-const FILTER_OPTIONS = [
-  'All',
-  'Men',
-  'Women',
-  'Clothing',
-  'Accessories',
-  'Footwear',
-  'New Arrivals',
-  'Best Sellers'
+export const FILTER_OPTIONS = [
+  "All",
+  "Men",
+  "Women",
+  "Clothing",
+  "Accessories",
+  "Footwear",
+  "New Arrivals",
+  "Best Sellers",
 ];
 
 export default function ProductGrid({
   products = [],
-  activeFilter = 'All',
+  activeFilter,
   onFilterChange,
   onOpenProduct,
   onQuickView,
@@ -24,68 +24,85 @@ export default function ProductGrid({
   onToggleWishlist,
   isWishlisted,
   showFilterBar = true,
-  limit = null
+  limit = null,
 }) {
-  const [internalFilter, setInternalFilter] = useState(activeFilter);
-  const [sortBy, setSortBy] = useState('featured');
+  const [uncontrolledFilter, setUncontrolledFilter] = useState("All");
+  const [sortBy, setSortBy] = useState("featured");
+  const prefersReducedMotion = useReducedMotion();
 
-  useEffect(() => {
-    setInternalFilter(activeFilter);
-  }, [activeFilter]);
+  const currentFilter =
+    activeFilter !== undefined ? activeFilter : uncontrolledFilter;
 
   const handleSelectFilter = (filter) => {
-    setInternalFilter(filter);
-    if (onFilterChange) onFilterChange(filter);
+    if (activeFilter === undefined) {
+      setUncontrolledFilter(filter);
+    }
+    onFilterChange?.(filter);
   };
 
   const filteredProducts = useMemo(() => {
-    let list = [...products];
+    let list = Array.isArray(products) ? [...products] : [];
 
-    if (internalFilter !== 'All') {
+    if (currentFilter && currentFilter !== "All") {
       list = list.filter((item) => {
-        if (internalFilter === 'Men') return item.gender === 'Men';
-        if (internalFilter === 'Women') return item.gender === 'Women';
-        if (internalFilter === 'Clothing') return item.category === 'Clothing';
-        if (internalFilter === 'Accessories') return item.category === 'Accessories';
-        if (internalFilter === 'Footwear') return item.category === 'Footwear';
-        if (internalFilter === 'New Arrivals') return Boolean(item.isNew);
-        if (internalFilter === 'Best Sellers') return Boolean(item.isBestSeller);
+        if (currentFilter === "Men") return item.gender === "Men";
+        if (currentFilter === "Women") return item.gender === "Women";
+        if (currentFilter === "Clothing") return item.category === "Clothing";
+        if (currentFilter === "Accessories")
+          return item.category === "Accessories";
+        if (currentFilter === "Footwear") return item.category === "Footwear";
+        if (currentFilter === "New Arrivals") return Boolean(item.isNew);
+        if (currentFilter === "Best Sellers")
+          return Boolean(item.isBestSeller);
         return true;
       });
     }
 
-    if (sortBy === 'price-asc') {
-      list.sort((a, b) => a.price - b.price);
-    } else if (sortBy === 'price-desc') {
-      list.sort((a, b) => b.price - a.price);
+    if (sortBy === "price-asc") {
+      list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
+    } else if (sortBy === "price-desc") {
+      list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
     }
 
     return limit ? list.slice(0, limit) : list;
-  }, [products, internalFilter, sortBy, limit]);
+  }, [products, currentFilter, sortBy, limit]);
 
   return (
     <div className="product-grid-module">
       {showFilterBar && (
         <div className="filter-toolbar">
-          <div className="filter-pills-scroll" role="tablist" aria-label="Filter catalog">
-            {FILTER_OPTIONS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="tab"
-                aria-selected={internalFilter === option}
-                className={`filter-chip ${internalFilter === option ? 'is-active' : ''}`}
-                onClick={() => handleSelectFilter(option)}
-              >
-                {option}
-              </button>
-            ))}
+          <div
+            className="filter-pills-scroll"
+            role="group"
+            aria-label="Filter catalog"
+          >
+            {FILTER_OPTIONS.map((option) => {
+              const isSelected = currentFilter === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={isSelected}
+                  className={`filter-chip ${isSelected ? "is-active" : ""}`}
+                  onClick={() => handleSelectFilter(option)}
+                >
+                  {option}
+                </button>
+              );
+            })}
           </div>
 
           <div className="filter-sort-controls">
-            <span className="results-count">{filteredProducts.length} PIECES</span>
+            <span
+              className="results-count"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {filteredProducts.length}{" "}
+              {filteredProducts.length === 1 ? "PIECE" : "PIECES"}
+            </span>
             <label className="sort-select-wrap">
-              <SlidersHorizontal size={14} />
+              <SlidersHorizontal size={14} aria-hidden="true" />
               <select
                 aria-label="Sort products"
                 value={sortBy}
@@ -102,19 +119,24 @@ export default function ProductGrid({
 
       {filteredProducts.length === 0 ? (
         <div className="empty-catalog-state">
-          <h3>No Atelier Pieces Match &ldquo;{internalFilter}&rdquo;</h3>
-          <p>Reset your selection to explore the complete SISTERHOOD archive.</p>
+          <h3>No Atelier Pieces Match &ldquo;{currentFilter}&rdquo;</h3>
+          <p>
+            Reset your selection to explore the complete SISTERHOOD archive.
+          </p>
           <button
             type="button"
             className="btn-primary-dark"
-            onClick={() => handleSelectFilter('All')}
+            onClick={() => handleSelectFilter("All")}
           >
-            <RotateCcw size={15} />
+            <RotateCcw size={15} aria-hidden="true" />
             <span>RESET FILTERS</span>
           </button>
         </div>
       ) : (
-        <motion.div layout className="products-grid-4">
+        <motion.div
+          layout={!prefersReducedMotion}
+          className="products-grid-4"
+        >
           {filteredProducts.map((product) => (
             <ProductCard
               key={product.id}
@@ -124,7 +146,9 @@ export default function ProductGrid({
               onAddToBag={onAddToBag}
               onToggleWishlist={onToggleWishlist}
               isWishlisted={
-                typeof isWishlisted === 'function' ? Boolean(isWishlisted(product.id)) : false
+                typeof isWishlisted === "function"
+                  ? Boolean(isWishlisted(product.id))
+                  : false
               }
             />
           ))}

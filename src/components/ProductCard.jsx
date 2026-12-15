@@ -1,6 +1,11 @@
-import React, { useState, useRef } from 'react';
-import { Heart, Eye, ShoppingBag, Sparkles } from 'lucide-react';
-import { formatNpr } from '../utils/formatPrice.js';
+import React, { useState, useMemo } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Heart, Eye, ShoppingBag } from "lucide-react";
+import { formatNpr } from "../utils/formatPrice.js";
+import {
+  extractShades,
+  resolveInitialSize,
+} from "../utils/productFitAndMedia.js";
 
 export default function ProductCard({
   product,
@@ -8,129 +13,114 @@ export default function ProductCard({
   onQuickView,
   onAddToBag,
   onToggleWishlist,
-  isWishlisted
+  isWishlisted = false,
 }) {
-  const [tilt, setTilt] = useState({ rotateX: 0, rotateY: 0 });
-  const [isHovered, setIsHovered] = useState(false);
-  const [activeColorIdx, setActiveColorIdx] = useState(0);
-  const cardRef = useRef(null);
+  const prefersReducedMotion = useReducedMotion();
+  const shades = useMemo(() => extractShades(product), [product]);
+  const [selectedShade, setSelectedShade] = useState(
+    () => shades[0]?.name || ""
+  );
 
-  const prefersReducedMotion = () =>
-    typeof window !== 'undefined' &&
-    window.matchMedia &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!product) return null;
 
-  const handleMouseMove = (e) => {
-    if (!cardRef.current || prefersReducedMotion()) return;
-    const rect = cardRef.current.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width - 0.5;
-    const relY = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({
-      rotateX: Number((-relY * 8).toFixed(2)),
-      rotateY: Number((relX * 8).toFixed(2))
+  const activeShadeObj = shades.find((s) => s.name === selectedShade);
+  const displayImage = activeShadeObj?.image || product.image || "";
+
+  const handleQuickAdd = (e) => {
+    e.stopPropagation();
+    onAddToBag?.(product, {
+      size: resolveInitialSize(product),
+      shade: selectedShade || undefined,
+      image: displayImage,
+      quantity: 1,
     });
   };
 
-  const handleMouseLeave = () => {
-    setIsHovered(false);
-    setTilt({ rotateX: 0, rotateY: 0 });
-  };
-
-  const displayImage =
-    isHovered && product.gallery && product.gallery[1]
-      ? product.gallery[1]
-      : product.image;
-
-  const normalizedColors = (product.colors || []).map((c) =>
-    typeof c === 'string' ? { name: c, hex: '#b58636' } : c
-  );
-
-  const selectedColorName = normalizedColors[activeColorIdx]?.name;
-
   return (
-    <article
-      ref={cardRef}
+    <motion.article
+      layout={!prefersReducedMotion}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: prefersReducedMotion ? 0.1 : 0.25 }}
       className="product-card-3d"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      style={
-        tilt.rotateX !== 0 || tilt.rotateY !== 0
-          ? {
-              transform: `perspective(1000px) rotateX(${tilt.rotateX}deg) rotateY(${tilt.rotateY}deg)`
-            }
-          : undefined
-      }
     >
-      <div className={`product-media-box ${product.isIsolated ? 'is-isolated' : ''}`}>
-        <div className="product-badges">
-          {product.isNew && (
-            <span className="badge-pill badge-new">
-              <Sparkles size={10} /> NEW
-            </span>
-          )}
-          {product.isBestSeller && (
-            <span className="badge-pill badge-bestseller">ICON</span>
-          )}
-        </div>
+      <div className="product-media-box">
+        {(product.isNew || product.isBestSeller) && (
+          <div className="product-badges">
+            {product.isNew && (
+              <span className="badge-pill badge-new">New</span>
+            )}
+            {product.isBestSeller && (
+              <span className="badge-pill badge-bestseller">Best Seller</span>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
-          className={`wishlist-float-btn ${isWishlisted ? 'is-saved' : ''}`}
-          aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+          className={`wishlist-float-btn ${isWishlisted ? "is-saved" : ""}`}
           onClick={(e) => {
             e.stopPropagation();
             onToggleWishlist?.(product);
           }}
+          aria-label={
+            isWishlisted
+              ? `Remove ${product.name} from wishlist`
+              : `Save ${product.name} to wishlist`
+          }
+          aria-pressed={Boolean(isWishlisted)}
         >
-          <Heart size={16} fill={isWishlisted ? 'currentColor' : 'none'} />
+          <Heart
+            size={15}
+            fill={isWishlisted ? "currentColor" : "none"}
+            aria-hidden="true"
+          />
         </button>
 
         <button
           type="button"
           className="product-image-trigger"
           onClick={() => onOpenProduct?.(product)}
-          aria-label={`View ${product.name} details`}
+          aria-label={`View details for ${product.name}`}
         >
           <img
             src={displayImage}
             alt={product.name}
+            width={400}
+            height={500}
             loading="lazy"
-            className={product.isIsolated ? 'img-contain' : 'img-cover'}
+            decoding="async"
+            className="img-cover"
           />
         </button>
 
         <div className="product-hover-bar">
           <button
             type="button"
-            className="card-action-btn secondary"
+            className="card-action-btn"
             onClick={(e) => {
               e.stopPropagation();
               onQuickView?.(product);
             }}
           >
-            <Eye size={15} />
-            <span>QUICK VIEW</span>
+            <Eye size={14} aria-hidden="true" />
+            <span>Quick View</span>
           </button>
-
           <button
             type="button"
             className="card-action-btn primary"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddToBag?.(product, { color: selectedColorName });
-            }}
+            onClick={handleQuickAdd}
           >
-            <ShoppingBag size={15} />
-            <span>ADD TO BAG</span>
+            <ShoppingBag size={14} aria-hidden="true" />
+            <span>Add to Bag</span>
           </button>
         </div>
       </div>
 
       <div className="product-card-body">
         <div className="product-meta-top">
-          <span className="product-category">
-            {product.gender} • {product.category}
+          <span>
+            {[product.category, product.gender].filter(Boolean).join(" • ")}
           </span>
           <span className="product-price">{formatNpr(product.price)}</span>
         </div>
@@ -141,22 +131,32 @@ export default function ProductCard({
           </button>
         </h3>
 
-        {normalizedColors.length > 0 && (
-          <div className="product-swatches" aria-label="Available finishes">
-            {normalizedColors.map((swatch, idx) => (
-              <button
-                key={swatch.name}
-                type="button"
-                title={swatch.name}
-                aria-label={`Select color ${swatch.name}`}
-                className={`swatch-dot ${idx === activeColorIdx ? 'is-active' : ''}`}
-                style={{ backgroundColor: swatch.hex }}
-                onClick={() => setActiveColorIdx(idx)}
-              />
-            ))}
+        {shades.length > 0 && (
+          <div
+            className="product-swatches"
+            role="group"
+            aria-label={`Available shades for ${product.name}`}
+          >
+            {shades.map((shade) => {
+              const active = selectedShade === shade.name;
+              return (
+                <button
+                  key={shade.id}
+                  type="button"
+                  className={`swatch-dot ${active ? "is-active" : ""}`}
+                  style={{
+                    backgroundColor: shade.swatch || "#d7ae68",
+                  }}
+                  title={shade.name}
+                  aria-label={`Select shade ${shade.name}`}
+                  aria-pressed={active}
+                  onClick={() => setSelectedShade(shade.name)}
+                />
+              );
+            })}
           </div>
         )}
       </div>
-    </article>
+    </motion.article>
   );
 }

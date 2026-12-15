@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   X,
   Plus,
@@ -33,13 +33,14 @@ const PAYMENT_OPTIONS = [
 const SURFACE_BG = "#14110f";
 const SURFACE_ELEVATED = "#1d1815";
 const TEXT_PRIMARY = "#f5efe6";
-const TEXT_MUTED = "rgba(245, 239, 230, 0.72)";
+const TEXT_MUTED = "rgba(245, 239, 230, 0.74)";
 const GOLD_ACCENT = "#d7ae68";
 const GOLD_DARK_TEXT = "#14110f";
 const BORDER_SUBTLE = "rgba(215, 174, 104, 0.24)";
 
 const fieldStyle = {
   width: "100%",
+  minHeight: "40px",
   padding: "10px 12px",
   fontSize: "0.84rem",
   borderRadius: "6px",
@@ -51,12 +52,24 @@ const fieldStyle = {
 };
 
 const labelStyle = {
-  fontSize: "0.7rem",
+  fontSize: "0.72rem",
   fontWeight: 600,
   letterSpacing: "0.12em",
   textTransform: "uppercase",
   color: GOLD_ACCENT,
 };
+
+function isValidNepalPhone(raw) {
+  const cleaned = raw.replace(/[\s()-]/g, "");
+  return /^(\+977)?9[6-8]\d{8}$/.test(cleaned) || /^0?1\d{6,7}$/.test(cleaned);
+}
+
+function getItemKey(item) {
+  return (
+    item.variantKey ||
+    `${item.id}__${item.size || "M"}__${item.shade || item.color || "Noir"}`
+  );
+}
 
 export default function CartDrawer({
   isOpen,
@@ -80,40 +93,89 @@ export default function CartDrawer({
   const [checkoutError, setCheckoutError] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
 
+  const drawerRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const orderTimerRef = useRef(null);
+  const prefersReducedMotion = useReducedMotion();
+
   useEffect(() => {
-    if (!isOpen) return;
+    return () => {
+      if (orderTimerRef.current) {
+        clearTimeout(orderTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setCheckoutError("");
+      return;
+    }
+
+    const previousFocus = document.activeElement;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
+    const focusTimer = setTimeout(() => {
+      closeBtnRef.current?.focus();
+    }, 60);
+
     const onKeyDown = (e) => {
-      if (e.key === "Escape") onClose?.();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose?.();
+        return;
+      }
+
+      if (e.key === "Tab" && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
+      clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus?.();
     };
   }, [isOpen, onClose]);
 
   useEffect(() => {
-    if (user?.name && !customerName) {
-      setCustomerName(user.name);
+    if (user?.name) {
+      setCustomerName((prev) => prev || user.name);
     }
-    if (user?.phone && !phone) {
-      setPhone(user.phone);
+    if (user?.phone) {
+      setPhone((prev) => prev || user.phone);
     }
-  }, [user, customerName, phone]);
+  }, [user]);
 
-  useEffect(() => {
-    if (zone === "valley") {
+  const handleZoneChange = (nextZone) => {
+    setZone(nextZone);
+    if (nextZone === "valley") {
       if (!VALLEY_DISTRICTS.includes(district)) {
         setDistrict("Kathmandu");
       }
     } else if (!OUTSIDE_VALLEY_DISTRICTS.includes(district)) {
       setDistrict("Pokhara (Kaski)");
     }
-  }, [zone, district]);
+  };
 
   const deliveryFee = useMemo(() => {
     if (items.length === 0) return 0;
@@ -123,6 +185,8 @@ export default function CartDrawer({
     return subtotal >= 25000 ? 0 : 350;
   }, [items.length, zone, subtotal]);
 
+  const freeShippingThreshold = zone === "valley" ? 15000 : 25000;
+  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotal);
   const grandTotal = subtotal + deliveryFee;
   const totalCount = items.reduce((acc, i) => acc + i.quantity, 0);
 
@@ -136,6 +200,13 @@ export default function CartDrawer({
 
     if (!trimmedName || !trimmedPhone || !trimmedAddress) {
       setCheckoutError("Please complete your name, phone number, and address.");
+      return;
+    }
+
+    if (!isValidNepalPhone(trimmedPhone)) {
+      setCheckoutError(
+        "Enter a valid Nepal mobile number (e.g. 98XXXXXXXX or +97798XXXXXXXX)."
+      );
       return;
     }
 
@@ -160,7 +231,7 @@ export default function CartDrawer({
 
     setPlacingOrder(true);
 
-    setTimeout(() => {
+    orderTimerRef.current = setTimeout(() => {
       const orderNum = `SH-${Math.floor(100000 + Math.random() * 900000)}`;
       setPlacingOrder(false);
       setAddress("");
@@ -179,11 +250,12 @@ export default function CartDrawer({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0.12 : 0.2 }}
           onClick={onClose}
           style={{
             position: "fixed",
             inset: 0,
-            zIndex: 1200,
+            zIndex: "var(--z-drawer, 1250)",
             backgroundColor: "rgba(0, 0, 0, 0.65)",
             backdropFilter: "blur(4px)",
             display: "flex",
@@ -191,14 +263,19 @@ export default function CartDrawer({
           }}
         >
           <motion.aside
+            ref={drawerRef}
             className="drawer-panel cart-drawer-panel"
             role="dialog"
             aria-modal="true"
             aria-label="Shopping Bag"
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", damping: 30, stiffness: 300 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { x: "100%" }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { x: "100%" }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.12 }
+                : { type: "spring", damping: 30, stiffness: 300 }
+            }
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "100%",
@@ -231,7 +308,7 @@ export default function CartDrawer({
                   className="drawer-eyebrow"
                   style={{
                     display: "block",
-                    fontSize: "0.68rem",
+                    fontSize: "0.7rem",
                     letterSpacing: "0.14em",
                     color: GOLD_ACCENT,
                     marginBottom: "2px",
@@ -252,13 +329,16 @@ export default function CartDrawer({
                 </h2>
               </div>
               <button
+                ref={closeBtnRef}
                 type="button"
                 className="icon-close-btn"
                 onClick={onClose}
                 aria-label="Close shopping bag"
                 style={{
-                  width: "34px",
-                  height: "34px",
+                  minWidth: "40px",
+                  minHeight: "40px",
+                  width: "40px",
+                  height: "40px",
                   borderRadius: "50%",
                   border: `1px solid ${BORDER_SUBTLE}`,
                   background: SURFACE_ELEVATED,
@@ -269,7 +349,7 @@ export default function CartDrawer({
                   flexShrink: 0,
                 }}
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
@@ -299,7 +379,7 @@ export default function CartDrawer({
                     color: GOLD_ACCENT,
                   }}
                 >
-                  <ShoppingBag size={22} />
+                  <ShoppingBag size={22} aria-hidden="true" />
                 </div>
                 <h3
                   style={{
@@ -327,6 +407,7 @@ export default function CartDrawer({
                   onClick={onClose}
                   style={{
                     marginTop: "6px",
+                    minHeight: "40px",
                     padding: "11px 20px",
                     borderRadius: "6px",
                     border: "none",
@@ -343,6 +424,28 @@ export default function CartDrawer({
               </div>
             ) : (
               <>
+                <div
+                  style={{
+                    padding: "8px 20px",
+                    backgroundColor: SURFACE_ELEVATED,
+                    borderBottom: `1px solid ${BORDER_SUBTLE}`,
+                    fontSize: "0.76rem",
+                    color:
+                      remainingForFreeShipping === 0
+                        ? GOLD_ACCENT
+                        : TEXT_MUTED,
+                    flexShrink: 0,
+                  }}
+                >
+                  {remainingForFreeShipping === 0
+                    ? `Complimentary ${
+                        zone === "valley" ? "Kathmandu Valley" : "Nepal"
+                      } delivery unlocked`
+                    : `Add ${formatNpr(remainingForFreeShipping)} more for complimentary ${
+                        zone === "valley" ? "Valley" : "outside-Valley"
+                      } delivery`}
+                </div>
+
                 {/* Scrollable Items + Checkout Form */}
                 <div
                   className="drawer-body cart-items-scroll"
@@ -355,22 +458,29 @@ export default function CartDrawer({
                     gap: "14px",
                   }}
                 >
-                  {items.map((item) => {
-                    const key = `${item.id}-${item.size || "default"}`;
+                  {items.map((item, index) => {
+                    const itemKey = getItemKey(item);
+                    const displayShade = item.shade || item.color;
+
                     return (
                       <div
-                        key={key}
+                        key={`${itemKey}-${index}`}
                         className="cart-item-row"
                         style={{
                           display: "flex",
                           gap: "12px",
                           paddingBottom: "14px",
-                          borderBottom: `1px solid rgba(215, 174, 104, 0.14)`,
+                          borderBottom:
+                            "1px solid rgba(215, 174, 104, 0.14)",
                         }}
                       >
                         <img
                           src={item.image}
                           alt={item.name}
+                          width={68}
+                          height={84}
+                          loading="lazy"
+                          decoding="async"
                           className="cart-item-img"
                           style={{
                             width: "68px",
@@ -406,18 +516,22 @@ export default function CartDrawer({
                             </h4>
                             <button
                               type="button"
-                              onClick={() => onRemoveItem?.(item.id, item.size)}
+                              onClick={() => onRemoveItem?.(itemKey)}
                               aria-label={`Remove ${item.name}`}
                               style={{
+                                minWidth: "36px",
+                                minHeight: "36px",
                                 background: "transparent",
                                 border: "none",
                                 color: TEXT_MUTED,
                                 cursor: "pointer",
                                 padding: "2px",
+                                display: "grid",
+                                placeItems: "center",
                                 flexShrink: 0,
                               }}
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={14} aria-hidden="true" />
                             </button>
                           </div>
                           <p
@@ -431,8 +545,9 @@ export default function CartDrawer({
                             Size:{" "}
                             <strong style={{ color: TEXT_PRIMARY }}>
                               {item.size || "M"}
-                            </strong>{" "}
-                            • {item.category}
+                            </strong>
+                            {displayShade ? ` • ${displayShade}` : ""}
+                            {item.category ? ` • ${item.category}` : ""}
                           </p>
                           <div
                             className="cart-item-bottom"
@@ -447,8 +562,8 @@ export default function CartDrawer({
                               style={{
                                 display: "inline-flex",
                                 alignItems: "center",
-                                gap: "10px",
-                                padding: "4px 8px",
+                                gap: "8px",
+                                padding: "2px 6px",
                                 borderRadius: "6px",
                                 border: `1px solid ${BORDER_SUBTLE}`,
                                 background: SURFACE_ELEVATED,
@@ -458,14 +573,12 @@ export default function CartDrawer({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onUpdateQuantity?.(
-                                    item.id,
-                                    item.size,
-                                    item.quantity - 1
-                                  )
+                                  onUpdateQuantity?.(itemKey, -1)
                                 }
-                                aria-label="Decrease quantity"
+                                aria-label={`Decrease quantity for ${item.name}`}
                                 style={{
+                                  minWidth: "32px",
+                                  minHeight: "32px",
                                   background: "transparent",
                                   border: "none",
                                   color: TEXT_PRIMARY,
@@ -475,20 +588,18 @@ export default function CartDrawer({
                                   padding: 0,
                                 }}
                               >
-                                <Minus size={13} />
+                                <Minus size={13} aria-hidden="true" />
                               </button>
                               <span>{item.quantity}</span>
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onUpdateQuantity?.(
-                                    item.id,
-                                    item.size,
-                                    item.quantity + 1
-                                  )
+                                  onUpdateQuantity?.(itemKey, 1)
                                 }
-                                aria-label="Increase quantity"
+                                aria-label={`Increase quantity for ${item.name}`}
                                 style={{
+                                  minWidth: "32px",
+                                  minHeight: "32px",
                                   background: "transparent",
                                   border: "none",
                                   color: TEXT_PRIMARY,
@@ -498,7 +609,7 @@ export default function CartDrawer({
                                   padding: 0,
                                 }}
                               >
-                                <Plus size={13} />
+                                <Plus size={13} aria-hidden="true" />
                               </button>
                             </div>
                             <span
@@ -521,6 +632,7 @@ export default function CartDrawer({
                     id="nepal-checkout-form"
                     className="checkout-mini-form"
                     onSubmit={handleCheckoutSubmit}
+                    noValidate
                     style={{
                       display: "grid",
                       gap: "14px",
@@ -531,6 +643,8 @@ export default function CartDrawer({
                       <span style={labelStyle}>Delivery</span>
 
                       <div
+                        role="group"
+                        aria-label="Delivery region"
                         style={{
                           display: "grid",
                           gridTemplateColumns: "1fr 1fr",
@@ -539,8 +653,10 @@ export default function CartDrawer({
                       >
                         <button
                           type="button"
-                          onClick={() => setZone("valley")}
+                          aria-pressed={zone === "valley"}
+                          onClick={() => handleZoneChange("valley")}
                           style={{
+                            minHeight: "40px",
                             padding: "8px 10px",
                             fontSize: "0.78rem",
                             fontWeight: 600,
@@ -550,17 +666,23 @@ export default function CartDrawer({
                               zone === "valley" ? GOLD_ACCENT : BORDER_SUBTLE
                             }`,
                             background:
-                              zone === "valley" ? GOLD_ACCENT : SURFACE_ELEVATED,
+                              zone === "valley"
+                                ? GOLD_ACCENT
+                                : SURFACE_ELEVATED,
                             color:
-                              zone === "valley" ? GOLD_DARK_TEXT : TEXT_PRIMARY,
+                              zone === "valley"
+                                ? GOLD_DARK_TEXT
+                                : TEXT_PRIMARY,
                           }}
                         >
                           Kathmandu Valley
                         </button>
                         <button
                           type="button"
-                          onClick={() => setZone("outside")}
+                          aria-pressed={zone === "outside"}
+                          onClick={() => handleZoneChange("outside")}
                           style={{
+                            minHeight: "40px",
                             padding: "8px 10px",
                             fontSize: "0.78rem",
                             fontWeight: 600,
@@ -570,9 +692,13 @@ export default function CartDrawer({
                               zone === "outside" ? GOLD_ACCENT : BORDER_SUBTLE
                             }`,
                             background:
-                              zone === "outside" ? GOLD_ACCENT : SURFACE_ELEVATED,
+                              zone === "outside"
+                                ? GOLD_ACCENT
+                                : SURFACE_ELEVATED,
                             color:
-                              zone === "outside" ? GOLD_DARK_TEXT : TEXT_PRIMARY,
+                              zone === "outside"
+                                ? GOLD_DARK_TEXT
+                                : TEXT_PRIMARY,
                           }}
                         >
                           Outside Valley
@@ -582,7 +708,8 @@ export default function CartDrawer({
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "1fr 1.25fr",
+                          gridTemplateColumns:
+                            "repeat(auto-fit, minmax(140px, 1fr))",
                           gap: "8px",
                         }}
                       >
@@ -604,6 +731,7 @@ export default function CartDrawer({
 
                         <input
                           type="text"
+                          aria-label="Street, Tole, or Chowk"
                           placeholder="Street / Tole / Chowk"
                           value={address}
                           onChange={(e) => setAddress(e.target.value)}
@@ -614,12 +742,14 @@ export default function CartDrawer({
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "1fr 1fr",
+                          gridTemplateColumns:
+                            "repeat(auto-fit, minmax(140px, 1fr))",
                           gap: "8px",
                         }}
                       >
                         <input
                           type="text"
+                          aria-label="Full Name"
                           placeholder="Full Name"
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
@@ -627,6 +757,7 @@ export default function CartDrawer({
                         />
                         <input
                           type="tel"
+                          aria-label="Mobile Number"
                           placeholder="Mobile (+977 / 98XXXXXXXX)"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
@@ -639,6 +770,8 @@ export default function CartDrawer({
                       <span style={labelStyle}>Payment</span>
 
                       <div
+                        role="group"
+                        aria-label="Payment method"
                         style={{
                           display: "grid",
                           gridTemplateColumns: "1fr 1fr",
@@ -652,8 +785,10 @@ export default function CartDrawer({
                             <button
                               key={option.id}
                               type="button"
+                              aria-pressed={selected}
                               onClick={() => setPaymentMethod(option.id)}
                               style={{
+                                minHeight: "40px",
                                 display: "flex",
                                 alignItems: "center",
                                 gap: "7px",
@@ -673,7 +808,7 @@ export default function CartDrawer({
                                   : TEXT_PRIMARY,
                               }}
                             >
-                              <Icon size={14} />
+                              <Icon size={14} aria-hidden="true" />
                               <span>{option.label}</span>
                             </button>
                           );
@@ -683,6 +818,7 @@ export default function CartDrawer({
                       {paymentMethod !== "cod" && (
                         <input
                           type="text"
+                          aria-label="Payment reference or ID"
                           placeholder={
                             paymentMethod === "fonepay"
                               ? "Fonepay / bank transfer remark (optional)"
@@ -699,7 +835,7 @@ export default function CartDrawer({
                       <p
                         style={{
                           margin: 0,
-                          fontSize: "0.72rem",
+                          fontSize: "0.74rem",
                           color: TEXT_MUTED,
                           lineHeight: 1.4,
                         }}
@@ -714,11 +850,12 @@ export default function CartDrawer({
 
                     {checkoutError && (
                       <p
+                        role="alert"
                         className="checkout-error-msg"
                         style={{
                           margin: 0,
                           fontSize: "0.78rem",
-                          color: "#f87171",
+                          color: "#fca5a5",
                         }}
                       >
                         {checkoutError}
@@ -776,7 +913,7 @@ export default function CartDrawer({
                       fontWeight: 600,
                       color: TEXT_PRIMARY,
                       paddingTop: "6px",
-                      borderTop: `1px solid rgba(215, 174, 104, 0.14)`,
+                      borderTop: "1px solid rgba(215, 174, 104, 0.14)",
                       marginBottom: "4px",
                     }}
                   >
@@ -791,6 +928,7 @@ export default function CartDrawer({
                     disabled={placingOrder}
                     style={{
                       width: "100%",
+                      minHeight: "42px",
                       padding: "12px 16px",
                       borderRadius: "6px",
                       border: "none",
@@ -815,7 +953,7 @@ export default function CartDrawer({
                           ? "Place Atelier Order"
                           : "Login to Place Order"}
                     </span>
-                    <ArrowRight size={16} />
+                    <ArrowRight size={16} aria-hidden="true" />
                   </button>
                 </div>
               </>

@@ -1,22 +1,26 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useId } from "react";
+import { useReducedMotion } from "framer-motion";
 
 const DEFAULT_BACKDROP_IMAGES = [
-  '/assets/lookbook/patan-courtyard-bg.webp',
-  '/assets/lookbook/bhaktapur-courtyard-bg.webp',
-  '/assets/lookbook/valley-terrace-bg.webp',
-  '/assets/lookbook/himalayan-dusk-bg.webp',
+  "/assets/lookbook/patan-courtyard-bg.webp",
+  "/assets/lookbook/bhaktapur-courtyard-bg.webp",
+  "/assets/lookbook/valley-terrace-bg.webp",
+  "/assets/lookbook/himalayan-dusk-bg.webp",
 ];
 
 function getJpgFallback(src) {
-  if (typeof src !== 'string') return '';
-  return src.endsWith('.webp') ? src.replace(/\.webp$/, '.jpg') : '';
+  if (typeof src !== "string") return "";
+  return src.endsWith(".webp") ? src.replace(/\.webp$/, ".jpg") : "";
 }
 
 export default function LookbookMotionBackdrop({
-  videoSrc = '',
-  backdropImage = '',
+  videoSrc = "",
+  backdropImage = "",
   backdropImages = DEFAULT_BACKDROP_IMAGES,
 }) {
+  const glowId = useId().replace(/:/g, "");
+  const prefersReducedMotion = useReducedMotion();
+
   const imagesToCycle = useMemo(() => {
     if (backdropImage) return [backdropImage];
     if (Array.isArray(backdropImages) && backdropImages.length > 0) {
@@ -35,14 +39,17 @@ export default function LookbookMotionBackdrop({
   );
 
   useEffect(() => {
-    if (videoSrc || validImages.length <= 1) return;
+    if (videoSrc || validImages.length <= 1 || prefersReducedMotion) return;
 
     const interval = setInterval(() => {
       setActiveBgIdx((prev) => (prev + 1) % validImages.length);
     }, 6500);
 
     return () => clearInterval(interval);
-  }, [videoSrc, validImages.length]);
+  }, [videoSrc, validImages.length, prefersReducedMotion]);
+
+  const safeActiveIdx =
+    validImages.length > 0 ? activeBgIdx % validImages.length : 0;
 
   const handleImageError = (originalSrc) => {
     const jpgFallback = getJpgFallback(originalSrc);
@@ -58,33 +65,33 @@ export default function LookbookMotionBackdrop({
       className="lookbook-360-backdrop"
       aria-hidden="true"
       style={{
-        position: 'absolute',
+        position: "absolute",
         inset: 0,
         zIndex: 0,
-        overflow: 'hidden',
-        pointerEvents: 'none',
+        overflow: "hidden",
+        pointerEvents: "none",
       }}
     >
       {videoSrc ? (
         <video
           src={videoSrc}
-          autoPlay
+          autoPlay={!prefersReducedMotion}
           muted
           loop
           playsInline
           style={{
-            position: 'absolute',
+            position: "absolute",
             inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
             opacity: 0.42,
-            filter: 'saturate(0.85) contrast(1.06)',
+            filter: "saturate(0.85) contrast(1.06)",
           }}
         />
       ) : (
         validImages.map((src, idx) => {
-          const isCurrent = idx === activeBgIdx;
+          const isCurrent = idx === safeActiveIdx;
           const isBaseLayer = idx === 0 && validImages.length > 1;
           const targetOpacity = isCurrent ? 0.44 : isBaseLayer ? 0.16 : 0;
           const resolvedSrc = fallbackMap[src] || src;
@@ -94,19 +101,26 @@ export default function LookbookMotionBackdrop({
               key={src}
               src={resolvedSrc}
               alt=""
-              loading="eager"
-              fetchpriority={idx === 0 ? 'high' : 'auto'}
+              loading={idx === 0 ? "eager" : "lazy"}
+              decoding="async"
+              fetchpriority={idx === 0 ? "high" : "auto"}
               onError={() => handleImageError(src)}
               style={{
-                position: 'absolute',
+                position: "absolute",
                 inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                objectPosition: 'center',
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                objectPosition: "center",
                 opacity: targetOpacity,
-                transform: isCurrent ? 'scale(1.03)' : 'scale(1.07)',
-                transition: 'opacity 1.5s ease, transform 6.5s ease-out',
+                transform: prefersReducedMotion
+                  ? "scale(1.02)"
+                  : isCurrent
+                    ? "scale(1.03)"
+                    : "scale(1.07)",
+                transition: prefersReducedMotion
+                  ? "none"
+                  : "opacity 1.5s ease, transform 6.5s ease-out",
               }}
             />
           );
@@ -117,22 +131,22 @@ export default function LookbookMotionBackdrop({
         viewBox="0 0 1200 700"
         preserveAspectRatio="xMidYMid slice"
         style={{
-          position: 'absolute',
+          position: "absolute",
           inset: 0,
-          width: '100%',
-          height: '100%',
+          width: "100%",
+          height: "100%",
           opacity: 0.24,
         }}
       >
         <defs>
-          <radialGradient id="shGoldGlow" cx="50%" cy="50%" r="55%">
+          <radialGradient id={glowId} cx="50%" cy="50%" r="55%">
             <stop offset="0%" stopColor="#d7ae68" stopOpacity="0.22" />
             <stop offset="60%" stopColor="#8b232e" stopOpacity="0.08" />
             <stop offset="100%" stopColor="#151210" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        <rect width="1200" height="700" fill="url(#shGoldGlow)" />
+        <rect width="1200" height="700" fill={`url(#${glowId})`} />
 
         <g transform="translate(600 350)">
           <circle
@@ -142,14 +156,16 @@ export default function LookbookMotionBackdrop({
             strokeWidth="1"
             strokeDasharray="6 10"
           >
-            <animateTransform
-              attributeName="transform"
-              type="rotate"
-              from="0"
-              to="360"
-              dur="90s"
-              repeatCount="indefinite"
-            />
+            {!prefersReducedMotion && (
+              <animateTransform
+                attributeName="transform"
+                type="rotate"
+                from="0"
+                to="360"
+                dur="90s"
+                repeatCount="indefinite"
+              />
+            )}
           </circle>
 
           <circle
@@ -158,14 +174,16 @@ export default function LookbookMotionBackdrop({
             stroke="rgba(215, 174, 104, 0.2)"
             strokeWidth="1"
           >
-            <animateTransform
-              attributeName="transform"
-              type="rotate"
-              from="360"
-              to="0"
-              dur="65s"
-              repeatCount="indefinite"
-            />
+            {!prefersReducedMotion && (
+              <animateTransform
+                attributeName="transform"
+                type="rotate"
+                from="360"
+                to="0"
+                dur="65s"
+                repeatCount="indefinite"
+              />
+            )}
           </circle>
 
           <path
@@ -177,10 +195,10 @@ export default function LookbookMotionBackdrop({
 
       <div
         style={{
-          position: 'absolute',
+          position: "absolute",
           inset: 0,
           background:
-            'radial-gradient(circle at 50% 50%, rgba(21, 18, 16, 0.08) 0%, rgba(21, 18, 16, 0.58) 100%)',
+            "radial-gradient(circle at 50% 50%, rgba(21, 18, 16, 0.08) 0%, rgba(21, 18, 16, 0.58) 100%)",
         }}
       />
     </div>

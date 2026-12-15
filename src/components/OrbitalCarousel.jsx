@@ -1,25 +1,27 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Eye } from 'lucide-react';
-import { PRODUCTS } from '../data/products.js';
-import { formatNpr } from '../utils/formatPrice.js';
-import LookbookMotionBackdrop from './LookbookMotionBackdrop.jsx';
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Eye } from "lucide-react";
+import { PRODUCTS } from "../data/products.js";
+import { formatNpr } from "../utils/formatPrice.js";
+import LookbookMotionBackdrop from "./LookbookMotionBackdrop.jsx";
 
 export default function OrbitalCarousel({
   products = [],
   onQuickView,
-  videoSrc = '',
-  backdropImage = '',
+  videoSrc = "",
+  backdropImage = "",
   backdropImages = [],
 }) {
+  const prefersReducedMotion = useReducedMotion();
+
   const lookbookItems = useMemo(() => {
-    const source = Array.isArray(products) && products.length > 0 ? products : PRODUCTS;
+    const source =
+      Array.isArray(products) && products.length > 0 ? products : PRODUCTS;
     return source.filter((item) => item && item.image).slice(0, 8);
   }, [products]);
 
   const [angle, setAngle] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
 
   const angleRef = useRef(0);
   const velocityRef = useRef(0);
@@ -32,12 +34,11 @@ export default function OrbitalCarousel({
     didDrag: false,
   });
 
-  useEffect(() => {
-    if (lookbookItems.length === 0) return;
+  const activeIndex = useMemo(() => {
+    if (lookbookItems.length === 0) return 0;
     const step = 360 / lookbookItems.length;
     const normalized = (((-angle % 360) + 360) % 360);
-    const closest = Math.round(normalized / step) % lookbookItems.length;
-    setActiveIndex(closest);
+    return Math.round(normalized / step) % lookbookItems.length;
   }, [angle, lookbookItems.length]);
 
   useEffect(() => {
@@ -45,7 +46,7 @@ export default function OrbitalCarousel({
 
     let frameId;
     let lastTime = performance.now();
-    const baseDegreesPerSecond = 12;
+    const baseDegreesPerSecond = prefersReducedMotion ? 0 : 12;
 
     const tick = (now) => {
       const deltaSec = Math.min((now - lastTime) / 1000, 0.05);
@@ -58,10 +59,12 @@ export default function OrbitalCarousel({
           velocityRef.current = 0;
         }
 
-        const nextAngle =
-          angleRef.current - baseDegreesPerSecond * deltaSec + inertiaStep;
-        angleRef.current = nextAngle;
-        setAngle(nextAngle);
+        if (baseDegreesPerSecond !== 0 || inertiaStep !== 0) {
+          const nextAngle =
+            angleRef.current - baseDegreesPerSecond * deltaSec + inertiaStep;
+          angleRef.current = nextAngle;
+          setAngle(nextAngle);
+        }
       }
 
       frameId = requestAnimationFrame(tick);
@@ -69,10 +72,11 @@ export default function OrbitalCarousel({
 
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [lookbookItems.length]);
+  }, [lookbookItems.length, prefersReducedMotion]);
 
   const handlePointerDown = (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     velocityRef.current = 0;
     dragRef.current = {
       active: true,
@@ -108,7 +112,10 @@ export default function OrbitalCarousel({
     dragRef.current.lastTime = now;
   };
 
-  const finishPointerDrag = () => {
+  const finishPointerDrag = (e) => {
+    if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
     if (!dragRef.current.active) return;
     dragRef.current.active = false;
     setIsDragging(false);
@@ -120,14 +127,13 @@ export default function OrbitalCarousel({
       return;
     }
     velocityRef.current = 0;
-    if (typeof index === 'number' && lookbookItems.length > 0) {
+    if (typeof index === "number" && lookbookItems.length > 0) {
       const step = 360 / lookbookItems.length;
       const targetAngle = -index * step;
       angleRef.current = targetAngle;
       setAngle(targetAngle);
-      setActiveIndex(index);
     }
-    if (product && typeof onQuickView === 'function') {
+    if (product && typeof onQuickView === "function") {
       onQuickView(product);
     }
   };
@@ -145,13 +151,14 @@ export default function OrbitalCarousel({
         backdropImages={backdropImages}
       />
 
-      <div className="container" style={{ position: 'relative', zIndex: 1 }}>
+      <div className="container" style={{ position: "relative", zIndex: 1 }}>
         <div
-          className={`lookbook-360-stage ${isDragging ? 'is-dragging' : ''}`}
+          className={`lookbook-360-stage ${isDragging ? "is-dragging" : ""}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointerDrag}
           onPointerCancel={finishPointerDrag}
+          style={{ touchAction: "pan-y" }}
           role="region"
           aria-label="360 degree rotating fashion lookbook. Drag left or right to rotate."
         >
@@ -160,11 +167,11 @@ export default function OrbitalCarousel({
               viewBox="0 0 540 540"
               aria-hidden="true"
               style={{
-                position: 'absolute',
+                position: "absolute",
                 inset: 0,
-                width: '100%',
-                height: '100%',
-                pointerEvents: 'none',
+                width: "100%",
+                height: "100%",
+                pointerEvents: "none",
                 opacity: 0.44,
               }}
             >
@@ -189,7 +196,7 @@ export default function OrbitalCarousel({
                 <g key={idx} transform={`rotate(${idx * 45} 270 270)`}>
                   <polygon
                     points="270,12 275,22 270,32 265,22"
-                    fill={idx % 2 === 0 ? '#d7ae68' : '#8b232e'}
+                    fill={idx % 2 === 0 ? "#d7ae68" : "#8b232e"}
                   />
                   <line
                     x1="270"
@@ -219,19 +226,20 @@ export default function OrbitalCarousel({
                   <button
                     key={product.id}
                     type="button"
-                    className={`lookbook-360-card ${isActive ? 'is-selected' : ''}`}
+                    aria-pressed={isActive}
+                    className={`lookbook-360-card ${isActive ? "is-selected" : ""}`}
                     style={{
                       transform: `translate(-50%, -50%) rotate(${itemAngle}deg) translateY(calc(var(--orbit-radius) * -1)) rotate(${-itemAngle - angle}deg) scale(${depthScale.toFixed(3)})`,
                     }}
                     onClick={() => handleSelectAndPopDetails(product, index)}
-                    aria-label={`Open details for ${product.name}`}
+                    aria-label={`Quick view ${product.name}`}
                   >
                     <img
                       src={product.image}
                       alt={product.name}
                       draggable="false"
                       loading="eager"
-                      fetchpriority={index < 4 ? 'high' : 'auto'}
+                      fetchPriority={index < 4 ? "high" : "auto"}
                     />
                     <span className="lookbook-360-card-label">
                       0{index + 1} • {formatNpr(product.price)}
@@ -246,19 +254,30 @@ export default function OrbitalCarousel({
                 type="button"
                 className="lookbook-360-center-model"
                 onClick={() => handleSelectAndPopDetails(centerLook, activeIndex)}
-                aria-label={`Open product details for ${centerLook.name}`}
+                aria-label={`Quick view ${centerLook.name}`}
               >
-                <AnimatePresence mode="popLayout" initial={false}>
+                <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={centerLook.id}
-                    initial={{ opacity: 0, scale: 0.94 }}
+                    initial={
+                      prefersReducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 0.94 }
+                    }
                     animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 1.04 }}
-                    transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                    exit={
+                      prefersReducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 1.04 }
+                    }
+                    transition={{
+                      duration: prefersReducedMotion ? 0.12 : 0.32,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                     style={{
-                      position: 'relative',
-                      width: '100%',
-                      height: '100%',
+                      position: "relative",
+                      width: "100%",
+                      height: "100%",
                     }}
                   >
                     <img
@@ -266,29 +285,31 @@ export default function OrbitalCarousel({
                       alt={centerLook.name}
                       draggable="false"
                       loading="eager"
-                      fetchpriority="high"
+                      fetchPriority="high"
                     />
                     <div className="lookbook-center-caption">
                       {centerLook.heritageSubtitle && (
                         <span
                           style={{
-                            fontSize: '0.54rem',
+                            fontSize: "0.54rem",
                             fontWeight: 600,
-                            letterSpacing: '0.14em',
-                            textTransform: 'uppercase',
-                            color: '#d7ae68',
-                            maxWidth: '100%',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
+                            letterSpacing: "0.14em",
+                            textTransform: "uppercase",
+                            color: "#d7ae68",
+                            maxWidth: "100%",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
                           }}
                         >
                           {centerLook.heritageSubtitle}
                         </span>
                       )}
-                      <span className="lookbook-center-name">{centerLook.name}</span>
+                      <span className="lookbook-center-name">
+                        {centerLook.name}
+                      </span>
                       <span className="lookbook-center-cta">
-                        <Eye size={12} />
+                        <Eye size={12} aria-hidden="true" />
                         <span>{formatNpr(centerLook.price)}</span>
                       </span>
                     </div>
