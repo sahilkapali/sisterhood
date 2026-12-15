@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import Navbar from "./components/Navbar.jsx";
 import Home from "./pages/Home.jsx";
-import Collections from "./pages/collections.jsx";
+import Collections from "./pages/Collections.jsx";
 import ProductDetails from "./pages/ProductDetails.jsx";
 import ProductQuickView from "./components/ProductQuickView.jsx";
 import CartDrawer from "./components/CartDrawer.jsx";
