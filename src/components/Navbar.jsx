@@ -30,7 +30,6 @@ export default function Navbar({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [hidden, setHidden] = useState(false);
   const [activeNav, setActiveNav] = useState("home");
 
   const mobilePanelRef = useRef(null);
@@ -45,20 +44,6 @@ export default function Navbar({
     const syncScrollState = () => {
       const scrollY = window.scrollY;
       setScrolled(scrollY > 12);
-
-      const lookbookEl = document.querySelector(".lookbook-360-section");
-      let hideThreshold = 260;
-
-      if (lookbookEl) {
-        const rect = lookbookEl.getBoundingClientRect();
-        const lookbookTopDoc = rect.top + scrollY;
-        const lookbookHeight = lookbookEl.offsetHeight || rect.height || 0;
-        hideThreshold = lookbookTopDoc + lookbookHeight * 0.25;
-      } else if (currentView !== "home") {
-        hideThreshold = Math.max(200, window.innerHeight * 0.25);
-      }
-
-      setHidden(scrollY >= hideThreshold);
 
       if (currentView !== "home") return;
       if (Date.now() < manualLockUntilRef.current) return;
@@ -75,20 +60,17 @@ export default function Navbar({
         return;
       }
 
-      if (aboutEl) {
-        const aboutTop = aboutEl.getBoundingClientRect().top;
-        if (aboutTop <= offsetTrigger) {
-          setActiveNav("about");
-          return;
-        }
+      if (aboutEl && aboutEl.getBoundingClientRect().top <= offsetTrigger) {
+        setActiveNav("about");
+        return;
       }
 
-      if (collectionsEl) {
-        const collectionsTop = collectionsEl.getBoundingClientRect().top;
-        if (collectionsTop <= offsetTrigger) {
-          setActiveNav("collections");
-          return;
-        }
+      if (
+        collectionsEl &&
+        collectionsEl.getBoundingClientRect().top <= offsetTrigger
+      ) {
+        setActiveNav("collections");
+        return;
       }
 
       setActiveNav("home");
@@ -104,12 +86,17 @@ export default function Navbar({
   }, [currentView]);
 
   useEffect(() => {
+    if (currentView === "collections") {
+      setActiveNav("collections");
+      return;
+    }
     if (currentView !== "home") return;
+
     const rawHash = decodeURIComponent(window.location.hash || "").replace(
       /^#\/?/,
       ""
     );
-    if (rawHash.startsWith("collections")) {
+    if (rawHash.startsWith("collections") || rawHash.startsWith("archive")) {
       setActiveNav("collections");
     } else if (rawHash === "about" || rawHash === "contact") {
       setActiveNav("about");
@@ -121,7 +108,6 @@ export default function Navbar({
   useEffect(() => {
     if (!mobileOpen) return;
 
-    setHidden(false);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -167,13 +153,13 @@ export default function Navbar({
   }, [mobileOpen]);
 
   const isItemActive = (item) => {
+    if (currentView === "collections") return item.id === "collections";
     if (currentView !== "home") return false;
     return activeNav === item.id;
   };
 
   const handleNavClick = (item) => {
     setMobileOpen(false);
-    setHidden(false);
     setActiveNav(item.id);
     manualLockUntilRef.current = Date.now() + 800;
 
@@ -194,107 +180,7 @@ export default function Navbar({
 
   return (
     <>
-      <style>{`
-        .site-header {
-          position: fixed;
-          top: 0;
-          left: 0;
-          right: 0;
-          z-index: var(--z-sticky);
-          width: 100%;
-          background: transparent;
-          color: #faf7f2;
-          transition:
-            background-color 0.55s ease,
-            backdrop-filter 0.55s ease,
-            box-shadow 0.55s ease;
-        }
-        .site-header.is-scrolled {
-          background: rgba(28, 22, 18, 0.72);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-          box-shadow: 0 10px 30px rgba(15, 12, 10, 0.28);
-        }
-        .site-header .navbar-inner {
-          transform: translateY(0);
-          opacity: 1;
-          transition:
-            height 0.28s ease,
-            transform 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0s,
-            opacity 0.32s ease 0s;
-        }
-        .site-header.is-hidden .navbar-inner {
-          transform: translateY(-115%);
-          opacity: 0;
-          pointer-events: none;
-          transition:
-            height 0.28s ease,
-            transform 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.16s,
-            opacity 0.34s ease 0.16s;
-        }
-        .nav-auth-btn {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 7px;
-          height: 36px;
-          width: auto;
-          min-width: fit-content;
-          padding: 0 14px;
-          border-radius: 999px;
-          border: 1px solid rgba(215, 174, 104, 0.38);
-          background: rgba(44, 37, 31, 0.45);
-          color: #faf7f2;
-          font-size: 0.78rem;
-          font-weight: 500;
-          letter-spacing: 0.04em;
-          line-height: 1;
-          white-space: nowrap;
-          flex-shrink: 0;
-          cursor: pointer;
-          transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.18s ease, height 0.25s ease;
-        }
-        .site-header.is-scrolled .nav-auth-btn {
-          height: 32px;
-          padding: 0 12px;
-        }
-        .nav-auth-btn:hover {
-          background: rgba(215, 174, 104, 0.22);
-          border-color: rgba(215, 174, 104, 0.78);
-          transform: translateY(-1px);
-        }
-        .nav-auth-btn:focus-visible {
-          outline: 2px solid #d7ae68;
-          outline-offset: 2px;
-        }
-        .nav-auth-icon {
-          color: #d7ae68;
-          flex-shrink: 0;
-        }
-        .nav-auth-logout {
-          color: rgba(250, 247, 242, 0.75);
-          flex-shrink: 0;
-        }
-        @media (max-width: 520px) {
-          .nav-auth-btn {
-            width: 36px;
-            min-width: 36px;
-            padding: 0;
-            border-radius: 50%;
-            gap: 0;
-          }
-          .nav-auth-label,
-          .nav-auth-logout {
-            display: none;
-          }
-        }
-      `}</style>
-
-      <header
-        className={`site-header ${scrolled ? "is-scrolled" : ""} ${
-          hidden && !mobileOpen ? "is-hidden" : ""
-        }`}
-      >
+      <header className={`site-header ${scrolled ? "is-scrolled" : ""}`}>
         <div className="container navbar-inner">
           <button
             type="button"
@@ -327,12 +213,14 @@ export default function Navbar({
             {user ? (
               <button
                 type="button"
-                className="nav-auth-btn"
+                className="nav-auth-btn is-authenticated"
                 onClick={() => onLogout?.()}
                 aria-label={`Logout ${user.name}`}
                 title={`Logged in as ${user.name} — Click to logout`}
               >
-                <User size={15} className="nav-auth-icon" aria-hidden="true" />
+                <span className="nav-auth-icon-wrap" aria-hidden="true">
+                  <User size={15} className="nav-auth-icon" />
+                </span>
                 <span className="nav-auth-label">{firstName || "Account"}</span>
                 <LogOut
                   size={13}
@@ -348,7 +236,9 @@ export default function Navbar({
                 aria-label="Login"
                 title="Login"
               >
-                <User size={15} className="nav-auth-icon" aria-hidden="true" />
+                <span className="nav-auth-icon-wrap" aria-hidden="true">
+                  <User size={15} className="nav-auth-icon" />
+                </span>
                 <span className="nav-auth-label">Login</span>
               </button>
             )}
@@ -459,7 +349,7 @@ export default function Navbar({
                   >
                     <span>{item.label}</span>
                     <span className="mobile-nav-arrow" aria-hidden="true">
-                      →
+                      -&gt;
                     </span>
                   </button>
                 );
