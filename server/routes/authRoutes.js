@@ -1,3 +1,4 @@
+
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -8,107 +9,157 @@ const router = express.Router();
 
 function signToken(userId) {
   const secret = process.env.JWT_SECRET;
+
   if (!secret) {
-    const err = new Error("JWT_SECRET is not configured");
-    err.status = 500;
-    throw err;
+    const error = new Error("JWT_SECRET is not configured");
+    error.status = 500;
+    throw error;
   }
-  return jwt.sign({ sub: String(userId) }, secret, { expiresIn: "7d" });
+
+  return jwt.sign(
+    { sub: String(userId) },
+    secret,
+    { expiresIn: "7d" }
+  );
+}
+
+function formatUser(user) {
+  return {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    shippingAddress: user.shippingAddress,
+  };
 }
 
 router.post("/register", async (req, res, next) => {
   try {
-    const { name, email, password } = req.body || {};
-    if (!name?.trim() || !email?.trim() || !password || String(password).length < 6) {
+    const { name, email, password, phone = "" } = req.body || {};
+
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string" ||
+      password.length < 6
+    ) {
       return res.status(400).json({
-        message: "Name, valid email, and password (min 6 chars) are required",
+        message: "Name, valid email, and password (minimum 6 characters) are required.",
+      });
+    }
+
+    if (typeof phone !== "string") {
+      return res.status(400).json({
+        message: "Phone number must be a string.",
       });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const existing = await User.findOne({ email: normalizedEmail });
-    if (existing) {
-      return res.status(409).json({ message: "Email is already registered" });
+    const normalizedPhone = phone.trim();
+
+    if (normalizedPhone) {
+      const cleanedPhone = normalizedPhone.replace(/[\s()-]/g, "");
+      const validPhone =
+        /^(\+977)?9[6-8]\d{8}$/.test(cleanedPhone) ||
+        /^0?1\d{6,7}$/.test(cleanedPhone);
+
+      if (!validPhone) {
+        return res.status(400).json({
+          message: "Please enter a valid Nepal phone number.",
+        });
+      }
     }
 
-    const passwordHash = await bcrypt.hash(String(password), 10);
+    const existingUser = await User.findOne({
+      email: normalizedEmail,
+    });
+
+    if (existingUser) {
+      return res.status(409).json({
+        message: "Email is already registered.",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       passwordHash,
+      shippingAddress: {
+        phone: normalizedPhone,
+      },
     });
 
     const token = signToken(user._id);
+
     return res.status(201).json({
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        shippingAddress: user.shippingAddress,
-      },
+      user: formatUser(user),
     });
-  } catch (err) {
-    next(err);
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Email is already registered.",
+      });
+    }
+
+    next(error);
   }
 });
 
 router.post("/login", async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
-    if (!email?.trim() || typeof password !== "string" || !password) {
-      return res
-        .status(400)
-        .json({ message: "Email and password are required" });
-    }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail }).select(
-      "+passwordHash +password"
-    );
-
-    if (!user) {
-      return res.status(401).json({ message: "Invalid email or password" });
-    }
-
-    if (!user.passwordHash) {
-      return res.status(401).json({
-        message:
-          "Account is missing passwordHash (legacy record). Re-register or reset password.",
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string" ||
+      !password
+    ) {
+      return res.status(400).json({
+        message: "Email and password are required.",
       });
     }
 
-    const isMatch = await bcrypt.compare(password, user.passwordHash);
-    if (!isMatch) {
-      return res.status(401).json({ message: "Invalid email or password" });
+    const user = await User.findOne({
+      email: email.trim().toLowerCase(),
+    }).select("+passwordHash");
+
+    if (!user || !user.passwordHash) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
+    }
+
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user.passwordHash
+    );
+
+    if (!passwordMatches) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
     }
 
     const token = signToken(user._id);
+
     return res.json({
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        shippingAddress: user.shippingAddress,
-      },
+      user: formatUser(user),
     });
-  } catch (err) {
-    next(err);
+  } catch (error) {
+    next(error);
   }
 });
 
 router.get("/me", protect, async (req, res) => {
   return res.json({
-    user: {
-      id: req.user._id,
-      name: req.user.name,
-      email: req.user.email,
-      role: req.user.role,
-      shippingAddress: req.user.shippingAddress,
-    },
+    user: formatUser(req.user),
   });
 });
 

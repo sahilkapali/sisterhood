@@ -1,5 +1,17 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
+
+import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+} from "framer-motion";
+
 import {
   X,
   Plus,
@@ -7,14 +19,19 @@ import {
   Trash2,
   ShoppingBag,
   ArrowRight,
-  QrCode,
   Wallet,
   Banknote,
 } from "lucide-react";
+
 import { formatNpr } from "../utils/formatPrice.js";
 import { apiRequest } from "../utils/api.js";
 
-const VALLEY_DISTRICTS = ["Kathmandu", "Lalitpur", "Bhaktapur"];
+const VALLEY_DISTRICTS = [
+  "Kathmandu",
+  "Lalitpur",
+  "Bhaktapur",
+];
+
 const OUTSIDE_VALLEY_DISTRICTS = [
   "Pokhara (Kaski)",
   "Chitwan (Bharatpur)",
@@ -24,13 +41,23 @@ const OUTSIDE_VALLEY_DISTRICTS = [
   "Other District",
 ];
 
-// Mapped to backend Order schema paymentMethod enum:
-// ["cod", "esewa_sandbox", "khalti_sandbox"]
+// Only payment methods supported by the backend.
 const PAYMENT_OPTIONS = [
-  { id: "cod", label: "Cash on Delivery", icon: Banknote },
-  { id: "esewa_sandbox", label: "eSewa", icon: Wallet },
-  { id: "khalti_sandbox", label: "Khalti", icon: Wallet },
-  { id: "fonepay_sandbox", label: "Fonepay QR", icon: QrCode },
+  {
+    id: "cod",
+    label: "Cash on Delivery",
+    icon: Banknote,
+  },
+  {
+    id: "esewa_sandbox",
+    label: "eSewa",
+    icon: Wallet,
+  },
+  {
+    id: "khalti_sandbox",
+    label: "Khalti",
+    icon: Wallet,
+  },
 ];
 
 const SURFACE_BG = "#14110f";
@@ -43,7 +70,7 @@ const BORDER_SUBTLE = "rgba(215, 174, 104, 0.24)";
 
 const fieldStyle = {
   width: "100%",
-  minHeight: "40px",
+  minHeight: "42px",
   padding: "10px 12px",
   fontSize: "0.84rem",
   borderRadius: "6px",
@@ -64,22 +91,42 @@ const labelStyle = {
 
 function isValidNepalPhone(raw) {
   const cleaned = raw.replace(/[\s()-]/g, "");
-  return /^(\+977)?9[6-8]\d{8}$/.test(cleaned) || /^0?1\d{6,7}$/.test(cleaned);
+
+  return (
+    /^(\+977)?9[6-8]\d{8}$/.test(cleaned) ||
+    /^0?1\d{6,7}$/.test(cleaned)
+  );
 }
 
 function getItemKey(item) {
   return (
     item.variantKey ||
-    `${item._id || item.id || item.slug}__${item.size || "M"}__${
-      item.shade || item.color || item.colorName || "Noir"
-    }`
+    `${item._id || item.id || item.slug}__${
+      item.size || "M"
+    }__${item.shade || item.color || "Noir"}`
   );
 }
 
-function mapPaymentMethodForApi(method) {
-  if (method === "esewa_sandbox") return "esewa_sandbox";
-  if (method === "khalti_sandbox") return "khalti_sandbox";
-  return "cod";
+function getProductIdentifier(item) {
+  return (
+    item.productId ||
+    item._id ||
+    item.slug ||
+    item.id ||
+    ""
+  );
+}
+
+function normalizePaymentMethod(method) {
+  const supportedMethods = [
+    "cod",
+    "esewa_sandbox",
+    "khalti_sandbox",
+  ];
+
+  return supportedMethods.includes(method)
+    ? method
+    : "cod";
 }
 
 export default function CartDrawer({
@@ -96,113 +143,202 @@ export default function CartDrawer({
 }) {
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
-  const [zone, setZone] = useState("valley"); // 'valley' | 'outside'
+
+  const [zone, setZone] = useState("valley");
   const [district, setDistrict] = useState("Kathmandu");
+
   const [address, setAddress] = useState("");
+
   const [paymentMethod, setPaymentMethod] = useState("cod");
-  const [paymentRef, setPaymentRef] = useState("");
+
   const [checkoutError, setCheckoutError] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
 
   const drawerRef = useRef(null);
   const closeBtnRef = useRef(null);
+
   const prefersReducedMotion = useReducedMotion();
 
+  // Fill customer information from the authenticated account.
   useEffect(() => {
-    if (!isOpen) {
-      setCheckoutError("");
-      return;
+    if (user?.name) {
+      setCustomerName(user.name);
     }
 
+    const userPhone =
+      user?.phone ||
+      user?.shippingAddress?.phone ||
+      "";
+
+    if (userPhone) {
+      setPhone(userPhone);
+    }
+  }, [user]);
+
+  // Prevent background scrolling and handle keyboard navigation.
+  useEffect(() => {
+    if (!isOpen) return;
+
     const previousFocus = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
+    const previousOverflow = document.body.style.overflow;
+
     document.body.style.overflow = "hidden";
 
     const focusTimer = setTimeout(() => {
       closeBtnRef.current?.focus();
     }, 60);
 
-    const onKeyDown = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
         onClose?.();
         return;
       }
 
-      if (e.key === "Tab" && drawerRef.current) {
-        const focusables = Array.from(
-          drawerRef.current.querySelectorAll(
-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
-          )
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
+      if (event.key !== "Tab" || !drawerRef.current) {
+        return;
+      }
 
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      const focusableElements = Array.from(
+        drawerRef.current.querySelectorAll(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+        )
+      );
+
+      if (!focusableElements.length) return;
+
+      const first = focusableElements[0];
+      const last = focusableElements[
+        focusableElements.length - 1
+      ];
+
+      if (
+        event.shiftKey &&
+        document.activeElement === first
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        document.activeElement === last
+      ) {
+        event.preventDefault();
+        first.focus();
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       clearTimeout(focusTimer);
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
+
+      document.body.style.overflow = previousOverflow;
+
+      window.removeEventListener(
+        "keydown",
+        handleKeyDown
+      );
+
       previousFocus?.focus?.();
     };
   }, [isOpen, onClose]);
 
-  useEffect(() => {
-    if (user?.name) {
-      setCustomerName((prev) => prev || user.name);
+  // Calculate shipping charges.
+  const deliveryFee = useMemo(() => {
+    if (items.length === 0) return 0;
+
+    if (zone === "valley") {
+      return subtotal >= 15000 ? 0 : 150;
     }
-    const userPhone = user?.phone || user?.shippingAddress?.phone;
-    if (userPhone) {
-      setPhone((prev) => prev || userPhone);
-    }
-  }, [user]);
+
+    return subtotal >= 25000 ? 0 : 350;
+  }, [items.length, zone, subtotal]);
+
+  const freeShippingThreshold =
+    zone === "valley" ? 15000 : 25000;
+
+  const remainingForFreeShipping = Math.max(
+    0,
+    freeShippingThreshold - subtotal
+  );
+
+  const grandTotal = subtotal + deliveryFee;
+
+  const totalCount = items.reduce(
+    (total, item) =>
+      total + Math.max(0, Number(item.quantity) || 0),
+    0
+  );
 
   const handleZoneChange = (nextZone) => {
     setZone(nextZone);
+
     if (nextZone === "valley") {
       if (!VALLEY_DISTRICTS.includes(district)) {
         setDistrict("Kathmandu");
       }
-    } else if (!OUTSIDE_VALLEY_DISTRICTS.includes(district)) {
+    } else if (
+      !OUTSIDE_VALLEY_DISTRICTS.includes(district)
+    ) {
       setDistrict("Pokhara (Kaski)");
     }
+
+    setCheckoutError("");
   };
 
-  const deliveryFee = useMemo(() => {
-    if (items.length === 0) return 0;
-    if (zone === "valley") {
-      return subtotal >= 15000 ? 0 : 150;
+  // Create the order payload expected by orderRoutes.js.
+  const buildOrderPayload = () => ({
+    items: items.map((item) => ({
+      productId: getProductIdentifier(item),
+      slug: item.slug || undefined,
+      colorName:
+        item.shade ||
+        item.color ||
+        item.colorName ||
+        "",
+      size: item.size || "M",
+      quantity: Math.max(
+        1,
+        Math.floor(Number(item.quantity) || 1)
+      ),
+    })),
+
+    deliveryZone:
+      zone === "outside"
+        ? "outside_valley"
+        : "kathmandu_valley",
+
+    paymentMethod: normalizePaymentMethod(paymentMethod),
+
+    shippingAddress: {
+      fullName: customerName.trim(),
+      phone: phone.trim(),
+      city: district,
+      addressLine: address.trim(),
+    },
+  });
+
+  // Single checkout implementation: the backend calculates
+  // the authoritative product prices, shipping fee and total.
+  const handleCheckoutSubmit = async (event) => {
+    event.preventDefault();
+
+    if (placingOrder || items.length === 0) {
+      return;
     }
-    return subtotal >= 25000 ? 0 : 350;
-  }, [items.length, zone, subtotal]);
-
-  const freeShippingThreshold = zone === "valley" ? 15000 : 25000;
-  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotal);
-  const grandTotal = subtotal + deliveryFee;
-  const totalCount = items.reduce((acc, i) => acc + i.quantity, 0);
-
-  const handleCheckoutSubmit = async (e) => {
-    e.preventDefault();
-    if (items.length === 0 || placingOrder) return;
 
     const trimmedName = customerName.trim();
     const trimmedPhone = phone.trim();
     const trimmedAddress = address.trim();
 
-    if (!trimmedName || !trimmedPhone || !trimmedAddress) {
-      setCheckoutError("Please complete your name, phone number, and address.");
+    if (
+      !trimmedName ||
+      !trimmedPhone ||
+      !trimmedAddress
+    ) {
+      setCheckoutError(
+        "Please complete your name, phone number, and address."
+      );
       return;
     }
 
@@ -213,70 +349,85 @@ export default function CartDrawer({
       return;
     }
 
-    setCheckoutError("");
-
-    const deliveryZone =
-      zone === "outside" ? "outside_valley" : "kathmandu_valley";
+    if (!district.trim()) {
+      setCheckoutError("Please select your delivery district.");
+      return;
+    }
 
     const draftOrder = {
       customerName: trimmedName,
       phone: trimmedPhone,
       zone,
-      deliveryZone,
+      deliveryZone:
+        zone === "outside"
+          ? "outside_valley"
+          : "kathmandu_valley",
       district,
       address: trimmedAddress,
-      paymentMethod: mapPaymentMethodForApi(paymentMethod),
-      paymentRef: paymentRef.trim(),
-      deliveryFee,
-      grandTotal,
+      paymentMethod: normalizePaymentMethod(paymentMethod),
     };
 
+    setCheckoutError("");
+
+    // Authentication is required by the backend protect middleware.
     if (!user) {
       onRequireAuth?.(draftOrder);
+      return;
+    }
+
+    const invalidItem = items.find(
+      (item) => !getProductIdentifier(item)
+    );
+
+    if (invalidItem) {
+      setCheckoutError(
+        "A product in your bag has no valid product ID. Please remove it and add it again."
+      );
       return;
     }
 
     setPlacingOrder(true);
 
     try {
-      const payload = {
-        items: items.map((item) => ({
-          productId: item.productId || item._id || undefined,
-          slug: item.slug || item.id,
-          title: item.name || item.title,
-          colorName: item.shade || item.color || item.colorName || "",
-          size: item.size || "M",
-          quantity: Math.max(1, Number(item.quantity) || 1),
-        })),
-        deliveryZone,
-        paymentMethod: mapPaymentMethodForApi(paymentMethod),
-        shippingAddress: {
-          fullName: trimmedName,
-          phone: trimmedPhone,
-          city: district,
-          addressLine: trimmedAddress,
-        },
-      };
+      const payload = buildOrderPayload();
 
-      const data = await apiRequest("/orders", {
+      const response = await apiRequest("/orders", {
         method: "POST",
         body: JSON.stringify(payload),
       });
 
-      const createdOrder = data?.order;
-      const orderNum = createdOrder?.orderNumber || "SH-CONFIRMED";
+      if (!response?.order?._id) {
+        throw new Error(
+          "The server did not return a valid order confirmation."
+        );
+      }
+
+      const createdOrder = response.order;
+
+      // Clear the cart only after successful backend confirmation.
+      onClearCart?.();
 
       setAddress("");
-      setPaymentRef("");
-      onClearCart?.();
+      setCheckoutError("");
+
       onClose?.();
-      onOrderConfirmed?.(orderNum, createdOrder);
-    } catch (err) {
-      if (err?.status === 401) {
-        setCheckoutError("Your session expired. Please log in again.");
+
+      onOrderConfirmed?.(
+        createdOrder.orderNumber,
+        createdOrder
+      );
+    } catch (error) {
+      if (error?.status === 401) {
+        setCheckoutError(
+          "Your session has expired. Please log in again."
+        );
+
         onRequireAuth?.(draftOrder);
       } else {
-        setCheckoutError(err?.message || "Failed to place order.");
+        setCheckoutError(
+          error?.message ||
+          "Unable to place your order. Please try again."
+        );
       }
     } finally {
       setPlacingOrder(false);
@@ -291,7 +442,9 @@ export default function CartDrawer({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: prefersReducedMotion ? 0.12 : 0.2 }}
+          transition={{
+            duration: prefersReducedMotion ? 0.12 : 0.2,
+          }}
           onClick={onClose}
           style={{
             position: "fixed",
@@ -309,15 +462,31 @@ export default function CartDrawer({
             role="dialog"
             aria-modal="true"
             aria-label="Shopping Bag"
-            initial={prefersReducedMotion ? { opacity: 0 } : { x: "100%" }}
-            animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { x: "100%" }}
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { x: "100%" }
+            }
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { x: 0 }
+            }
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { x: "100%" }
+            }
             transition={
               prefersReducedMotion
                 ? { duration: 0.12 }
-                : { type: "spring", damping: 30, stiffness: 300 }
+                : {
+                    type: "spring",
+                    damping: 30,
+                    stiffness: 300,
+                  }
             }
-            onClick={(e) => e.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
             style={{
               width: "100%",
               maxWidth: "440px",
@@ -328,7 +497,7 @@ export default function CartDrawer({
               display: "flex",
               flexDirection: "column",
               overflow: "hidden",
-              boxShadow: "-12px 0 36px rgba(0, 0, 0, 0.45)",
+              boxShadow: "-12px 0 36px rgba(0,0,0,0.45)",
             }}
           >
             {/* Header */}
@@ -340,57 +509,50 @@ export default function CartDrawer({
                 justifyContent: "space-between",
                 padding: "18px 20px",
                 borderBottom: `1px solid ${BORDER_SUBTLE}`,
-                backgroundColor: SURFACE_BG,
                 flexShrink: 0,
               }}
             >
               <div>
                 <span
-                  className="drawer-eyebrow"
                   style={{
                     display: "block",
                     fontSize: "0.7rem",
                     letterSpacing: "0.14em",
                     color: GOLD_ACCENT,
-                    marginBottom: "2px",
                   }}
                 >
                   SISTERHOOD ATELIER
                 </span>
+
                 <h2
-                  className="drawer-title"
                   style={{
-                    margin: 0,
+                    margin: "4px 0 0",
                     fontSize: "1.15rem",
                     fontWeight: 500,
-                    color: TEXT_PRIMARY,
                   }}
                 >
                   Shopping Bag ({totalCount})
                 </h2>
               </div>
+
               <button
                 ref={closeBtnRef}
                 type="button"
-                className="icon-close-btn"
                 onClick={onClose}
                 aria-label="Close shopping bag"
                 style={{
-                  minWidth: "40px",
-                  minHeight: "40px",
                   width: "40px",
                   height: "40px",
                   borderRadius: "50%",
                   border: `1px solid ${BORDER_SUBTLE}`,
                   background: SURFACE_ELEVATED,
                   color: TEXT_PRIMARY,
+                  cursor: "pointer",
                   display: "grid",
                   placeItems: "center",
-                  cursor: "pointer",
-                  flexShrink: 0,
                 }}
               >
-                <X size={18} aria-hidden="true" />
+                <X size={18} />
               </button>
             </div>
 
@@ -408,55 +570,33 @@ export default function CartDrawer({
                   gap: "12px",
                 }}
               >
-                <div
-                  className="empty-icon-ring"
-                  style={{
-                    width: "52px",
-                    height: "52px",
-                    borderRadius: "50%",
-                    border: `1px solid ${BORDER_SUBTLE}`,
-                    display: "grid",
-                    placeItems: "center",
-                    color: GOLD_ACCENT,
-                  }}
-                >
-                  <ShoppingBag size={22} aria-hidden="true" />
-                </div>
-                <h3
-                  style={{
-                    margin: 0,
-                    fontSize: "1.05rem",
-                    color: TEXT_PRIMARY,
-                  }}
-                >
-                  Your bag is currently empty
-                </h3>
+                <ShoppingBag
+                  size={32}
+                  color={GOLD_ACCENT}
+                />
+
+                <h3>Your bag is currently empty</h3>
+
                 <p
                   style={{
-                    margin: 0,
-                    fontSize: "0.84rem",
                     color: TEXT_MUTED,
-                    maxWidth: "280px",
-                    lineHeight: 1.5,
+                    fontSize: "0.84rem",
                   }}
                 >
-                  Explore Kathmandu &amp; Patan crafted pieces across Silk,
-                  Cashmere, and Heritage silhouettes.
+                  Explore our collections and discover
+                  your next favourite piece.
                 </p>
+
                 <button
                   type="button"
                   onClick={onClose}
                   style={{
-                    marginTop: "6px",
-                    minHeight: "40px",
-                    padding: "11px 20px",
-                    borderRadius: "6px",
+                    padding: "12px 20px",
                     border: "none",
+                    borderRadius: "6px",
                     background: GOLD_ACCENT,
                     color: GOLD_DARK_TEXT,
                     fontWeight: 600,
-                    fontSize: "0.78rem",
-                    letterSpacing: "0.1em",
                     cursor: "pointer",
                   }}
                 >
@@ -465,31 +605,27 @@ export default function CartDrawer({
               </div>
             ) : (
               <>
+                {/* Free shipping indicator */}
                 <div
                   style={{
-                    padding: "8px 20px",
-                    backgroundColor: SURFACE_ELEVATED,
+                    padding: "10px 20px",
+                    background: SURFACE_ELEVATED,
                     borderBottom: `1px solid ${BORDER_SUBTLE}`,
                     fontSize: "0.76rem",
                     color:
                       remainingForFreeShipping === 0
                         ? GOLD_ACCENT
                         : TEXT_MUTED,
-                    flexShrink: 0,
                   }}
                 >
                   {remainingForFreeShipping === 0
-                    ? `Complimentary ${
-                        zone === "valley" ? "Kathmandu Valley" : "Nepal"
-                      } delivery unlocked`
+                    ? "Complimentary delivery unlocked!"
                     : `Add ${formatNpr(
                         remainingForFreeShipping
-                      )} more for complimentary ${
-                        zone === "valley" ? "Valley" : "outside-Valley"
-                      } delivery`}
+                      )} more for complimentary delivery.`}
                 </div>
 
-                {/* Scrollable Items + Checkout Form */}
+                {/* Cart and checkout form */}
                 <div
                   className="drawer-body cart-items-scroll"
                   style={{
@@ -498,52 +634,57 @@ export default function CartDrawer({
                     padding: "16px 20px",
                     display: "flex",
                     flexDirection: "column",
-                    gap: "14px",
+                    gap: "16px",
                   }}
                 >
-                  {items.map((item, index) => {
+                  {items.map((item) => {
                     const itemKey = getItemKey(item);
-                    const displayShade = item.shade || item.color || item.colorName;
+
+                    const itemName =
+                      item.name || item.title || "Product";
+
+                    const displayShade =
+                      item.shade ||
+                      item.color ||
+                      item.colorName;
 
                     return (
                       <div
-                        key={`${itemKey}-${index}`}
+                        key={itemKey}
                         className="cart-item-row"
                         style={{
                           display: "flex",
                           gap: "12px",
                           paddingBottom: "14px",
                           borderBottom:
-                            "1px solid rgba(215, 174, 104, 0.14)",
+                            "1px solid rgba(215,174,104,0.14)",
                         }}
                       >
                         <img
-                          src={item.image}
-                          alt={item.name}
+                          src={item.image || ""}
+                          alt={itemName}
                           width={68}
                           height={84}
                           loading="lazy"
-                          decoding="async"
-                          className="cart-item-img"
                           style={{
                             width: "68px",
                             height: "84px",
                             objectFit: "cover",
                             borderRadius: "6px",
-                            flexShrink: 0,
                             background: SURFACE_ELEVATED,
                           }}
                         />
+
                         <div
-                          className="cart-item-info"
-                          style={{ flex: 1, minWidth: 0 }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                          }}
                         >
                           <div
-                            className="cart-item-top"
                             style={{
                               display: "flex",
                               justifyContent: "space-between",
-                              alignItems: "flex-start",
                               gap: "8px",
                             }}
                           >
@@ -552,48 +693,45 @@ export default function CartDrawer({
                                 margin: 0,
                                 fontSize: "0.9rem",
                                 fontWeight: 500,
-                                color: TEXT_PRIMARY,
                               }}
                             >
-                              {item.name}
+                              {itemName}
                             </h4>
+
                             <button
                               type="button"
-                              onClick={() => onRemoveItem?.(itemKey)}
-                              aria-label={`Remove ${item.name}`}
+                              onClick={() =>
+                                onRemoveItem?.(itemKey)
+                              }
+                              aria-label={`Remove ${itemName}`}
                               style={{
-                                minWidth: "36px",
-                                minHeight: "36px",
                                 background: "transparent",
                                 border: "none",
                                 color: TEXT_MUTED,
                                 cursor: "pointer",
-                                padding: "2px",
-                                display: "grid",
-                                placeItems: "center",
-                                flexShrink: 0,
                               }}
                             >
-                              <Trash2 size={14} aria-hidden="true" />
+                              <Trash2 size={15} />
                             </button>
                           </div>
+
                           <p
-                            className="cart-item-meta"
                             style={{
-                              margin: "4px 0 8px",
+                              margin: "5px 0 10px",
                               fontSize: "0.76rem",
                               color: TEXT_MUTED,
                             }}
                           >
-                            Size:{" "}
-                            <strong style={{ color: TEXT_PRIMARY }}>
-                              {item.size || "M"}
-                            </strong>
-                            {displayShade ? ` • ${displayShade}` : ""}
-                            {item.category ? ` • ${item.category}` : ""}
+                            Size: {item.size || "M"}
+                            {displayShade
+                              ? ` • ${displayShade}`
+                              : ""}
+                            {item.category
+                              ? ` • ${item.category}`
+                              : ""}
                           </p>
+
                           <div
-                            className="cart-item-bottom"
                             style={{
                               display: "flex",
                               alignItems: "center",
@@ -601,216 +739,227 @@ export default function CartDrawer({
                             }}
                           >
                             <div
-                              className="qty-stepper"
                               style={{
-                                display: "inline-flex",
+                                display: "flex",
                                 alignItems: "center",
-                                gap: "8px",
-                                padding: "2px 6px",
-                                borderRadius: "6px",
+                                gap: "10px",
+                                padding: "3px 7px",
                                 border: `1px solid ${BORDER_SUBTLE}`,
-                                background: SURFACE_ELEVATED,
-                                fontSize: "0.8rem",
+                                borderRadius: "6px",
                               }}
                             >
                               <button
                                 type="button"
-                                onClick={() => onUpdateQuantity?.(itemKey, -1)}
-                                aria-label={`Decrease quantity for ${item.name}`}
+                                aria-label="Decrease quantity"
+                                onClick={() =>
+                                  onUpdateQuantity?.(
+                                    itemKey,
+                                    -1
+                                  )
+                                }
                                 style={{
-                                  minWidth: "32px",
-                                  minHeight: "32px",
                                   background: "transparent",
                                   border: "none",
                                   color: TEXT_PRIMARY,
                                   cursor: "pointer",
-                                  display: "grid",
-                                  placeItems: "center",
-                                  padding: 0,
                                 }}
                               >
-                                <Minus size={13} aria-hidden="true" />
+                                <Minus size={13} />
                               </button>
-                              <span>{item.quantity}</span>
+
+                              <span>
+                                {item.quantity}
+                              </span>
+
                               <button
                                 type="button"
-                                onClick={() => onUpdateQuantity?.(itemKey, 1)}
-                                aria-label={`Increase quantity for ${item.name}`}
+                                aria-label="Increase quantity"
+                                onClick={() =>
+                                  onUpdateQuantity?.(
+                                    itemKey,
+                                    1
+                                  )
+                                }
                                 style={{
-                                  minWidth: "32px",
-                                  minHeight: "32px",
                                   background: "transparent",
                                   border: "none",
                                   color: TEXT_PRIMARY,
                                   cursor: "pointer",
-                                  display: "grid",
-                                  placeItems: "center",
-                                  padding: 0,
                                 }}
                               >
-                                <Plus size={13} aria-hidden="true" />
+                                <Plus size={13} />
                               </button>
                             </div>
-                            <span
-                              className="cart-item-price"
-                              style={{
-                                fontSize: "0.88rem",
-                                fontWeight: 600,
-                                color: GOLD_ACCENT,
-                              }}
-                            >
-                              {formatNpr(item.price * item.quantity)}
-                            </span>
+
+                            <strong>
+                              {formatNpr(
+                                Number(item.price || 0) *
+                                  Number(item.quantity || 0)
+                              )}
+                            </strong>
                           </div>
                         </div>
                       </div>
                     );
                   })}
 
+                  {/* Checkout form */}
                   <form
                     id="nepal-checkout-form"
-                    className="checkout-mini-form"
                     onSubmit={handleCheckoutSubmit}
-                    noValidate
                     style={{
                       display: "grid",
                       gap: "14px",
-                      paddingTop: "4px",
                     }}
                   >
-                    <div style={{ display: "grid", gap: "8px" }}>
-                      <span style={labelStyle}>Delivery</span>
+                    <h3
+                      style={{
+                        margin: "4px 0",
+                        fontSize: "0.95rem",
+                        fontWeight: 500,
+                      }}
+                    >
+                      Delivery Details
+                    </h3>
+
+                    {/* Delivery zone */}
+                    <div style={{ display: "grid", gap: "7px" }}>
+                      <label style={labelStyle}>
+                        Delivery Area
+                      </label>
 
                       <div
-                        role="group"
-                        aria-label="Delivery region"
                         style={{
                           display: "grid",
                           gridTemplateColumns: "1fr 1fr",
                           gap: "8px",
                         }}
                       >
-                        <button
-                          type="button"
-                          aria-pressed={zone === "valley"}
-                          onClick={() => handleZoneChange("valley")}
-                          style={{
-                            minHeight: "40px",
-                            padding: "8px 10px",
-                            fontSize: "0.78rem",
-                            fontWeight: 600,
-                            borderRadius: "6px",
-                            cursor: "pointer",
-                            border: `1px solid ${
-                              zone === "valley" ? GOLD_ACCENT : BORDER_SUBTLE
-                            }`,
-                            background:
-                              zone === "valley"
-                                ? GOLD_ACCENT
-                                : SURFACE_ELEVATED,
-                            color:
-                              zone === "valley"
-                                ? GOLD_DARK_TEXT
-                                : TEXT_PRIMARY,
-                          }}
-                        >
-                          Kathmandu Valley
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={zone === "outside"}
-                          onClick={() => handleZoneChange("outside")}
-                          style={{
-                            minHeight: "40px",
-                            padding: "8px 10px",
-                            fontSize: "0.78rem",
-                            fontWeight: 600,
-                            borderRadius: "6px",
-                            cursor: "pointer",
-                            border: `1px solid ${
-                              zone === "outside" ? GOLD_ACCENT : BORDER_SUBTLE
-                            }`,
-                            background:
-                              zone === "outside"
-                                ? GOLD_ACCENT
-                                : SURFACE_ELEVATED,
-                            color:
-                              zone === "outside"
-                                ? GOLD_DARK_TEXT
-                                : TEXT_PRIMARY,
-                          }}
-                        >
-                          Outside Valley
-                        </button>
-                      </div>
-
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns:
-                            "repeat(auto-fit, minmax(140px, 1fr))",
-                          gap: "8px",
-                        }}
-                      >
-                        <select
-                          aria-label="District"
-                          value={district}
-                          onChange={(e) => setDistrict(e.target.value)}
-                          style={fieldStyle}
-                        >
-                          {(zone === "valley"
-                            ? VALLEY_DISTRICTS
-                            : OUTSIDE_VALLEY_DISTRICTS
-                          ).map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-
-                        <input
-                          type="text"
-                          aria-label="Street, Tole, or Chowk"
-                          placeholder="Street / Tole / Chowk"
-                          value={address}
-                          onChange={(e) => setAddress(e.target.value)}
-                          style={fieldStyle}
-                        />
-                      </div>
-
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns:
-                            "repeat(auto-fit, minmax(140px, 1fr))",
-                          gap: "8px",
-                        }}
-                      >
-                        <input
-                          type="text"
-                          aria-label="Full Name"
-                          placeholder="Full Name"
-                          value={customerName}
-                          onChange={(e) => setCustomerName(e.target.value)}
-                          style={fieldStyle}
-                        />
-                        <input
-                          type="tel"
-                          aria-label="Mobile Number"
-                          placeholder="Mobile (+977 / 98XXXXXXXX)"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          style={fieldStyle}
-                        />
+                        {[
+                          {
+                            value: "valley",
+                            label: "Kathmandu Valley",
+                          },
+                          {
+                            value: "outside",
+                            label: "Outside Valley",
+                          },
+                        ].map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={zone === option.value}
+                            onClick={() =>
+                              handleZoneChange(option.value)
+                            }
+                            style={{
+                              padding: "10px 6px",
+                              borderRadius: "6px",
+                              border: `1px solid ${
+                                zone === option.value
+                                  ? GOLD_ACCENT
+                                  : BORDER_SUBTLE
+                              }`,
+                              background:
+                                zone === option.value
+                                  ? GOLD_ACCENT
+                                  : SURFACE_ELEVATED,
+                              color:
+                                zone === option.value
+                                  ? GOLD_DARK_TEXT
+                                  : TEXT_PRIMARY,
+                              fontSize: "0.75rem",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
+                    {/* Customer details */}
                     <div style={{ display: "grid", gap: "8px" }}>
-                      <span style={labelStyle}>Payment</span>
+                      <label style={labelStyle}>
+                        Shipping Information
+                      </label>
+
+                      <input
+                        type="text"
+                        placeholder="Full Name"
+                        aria-label="Full Name"
+                        autoComplete="name"
+                        value={customerName}
+                        onChange={(event) =>
+                          setCustomerName(event.target.value)
+                        }
+                        style={fieldStyle}
+                        required
+                      />
+
+                      <input
+                        type="tel"
+                        placeholder="Mobile (+977 / 98XXXXXXXX)"
+                        aria-label="Mobile Number"
+                        autoComplete="tel"
+                        value={phone}
+                        onChange={(event) =>
+                          setPhone(event.target.value)
+                        }
+                        style={fieldStyle}
+                        required
+                      />
+
+                      <select
+                        value={district}
+                        onChange={(event) =>
+                          setDistrict(event.target.value)
+                        }
+                        aria-label="Delivery District"
+                        style={fieldStyle}
+                        required
+                      >
+                        {(zone === "valley"
+                          ? VALLEY_DISTRICTS
+                          : OUTSIDE_VALLEY_DISTRICTS
+                        ).map((value) => (
+                          <option
+                            key={value}
+                            value={value}
+                            style={{
+                              background: SURFACE_BG,
+                              color: TEXT_PRIMARY,
+                            }}
+                          >
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+
+                      <textarea
+                        placeholder="Street / Tole / Chowk / House details"
+                        aria-label="Delivery Address"
+                        autoComplete="street-address"
+                        rows={3}
+                        value={address}
+                        onChange={(event) =>
+                          setAddress(event.target.value)
+                        }
+                        style={{
+                          ...fieldStyle,
+                          resize: "vertical",
+                        }}
+                        required
+                      />
+                    </div>
+
+                    {/* Payment */}
+                    <div style={{ display: "grid", gap: "8px" }}>
+                      <label style={labelStyle}>
+                        Payment Method
+                      </label>
 
                       <div
-                        role="group"
-                        aria-label="Payment method"
                         style={{
                           display: "grid",
                           gridTemplateColumns: "1fr 1fr",
@@ -819,25 +968,30 @@ export default function CartDrawer({
                       >
                         {PAYMENT_OPTIONS.map((option) => {
                           const Icon = option.icon;
-                          const selected = paymentMethod === option.id;
+
+                          const selected =
+                            paymentMethod === option.id;
+
                           return (
                             <button
                               key={option.id}
                               type="button"
                               aria-pressed={selected}
-                              onClick={() => setPaymentMethod(option.id)}
+                              onClick={() =>
+                                setPaymentMethod(option.id)
+                              }
                               style={{
-                                minHeight: "40px",
+                                minHeight: "42px",
                                 display: "flex",
                                 alignItems: "center",
+                                justifyContent: "center",
                                 gap: "7px",
-                                padding: "9px 11px",
-                                fontSize: "0.78rem",
-                                fontWeight: selected ? 600 : 500,
+                                padding: "9px",
                                 borderRadius: "6px",
-                                cursor: "pointer",
                                 border: `1px solid ${
-                                  selected ? GOLD_ACCENT : BORDER_SUBTLE
+                                  selected
+                                    ? GOLD_ACCENT
+                                    : BORDER_SUBTLE
                                 }`,
                                 background: selected
                                   ? GOLD_ACCENT
@@ -845,58 +999,39 @@ export default function CartDrawer({
                                 color: selected
                                   ? GOLD_DARK_TEXT
                                   : TEXT_PRIMARY,
+                                fontSize: "0.76rem",
+                                cursor: "pointer",
                               }}
                             >
-                              <Icon size={14} aria-hidden="true" />
-                              <span>{option.label}</span>
+                              <Icon size={15} />
+                              {option.label}
                             </button>
                           );
                         })}
                       </div>
-
-                      {paymentMethod !== "cod" && (
-                        <input
-                          type="text"
-                          aria-label="Payment reference or ID"
-                          placeholder={
-                            paymentMethod === "fonepay_sandbox"
-                              ? "Fonepay / bank transfer remark (optional)"
-                              : `${
-                                  paymentMethod === "esewa_sandbox"
-                                    ? "eSewa"
-                                    : "Khalti"
-                                } ID or reference (optional)`
-                          }
-                          value={paymentRef}
-                          onChange={(e) => setPaymentRef(e.target.value)}
-                          style={fieldStyle}
-                        />
-                      )}
 
                       <p
                         style={{
                           margin: 0,
                           fontSize: "0.74rem",
                           color: TEXT_MUTED,
-                          lineHeight: 1.4,
+                          lineHeight: 1.5,
                         }}
                       >
                         {paymentMethod === "cod"
-                          ? zone === "valley"
-                            ? "Pay upon delivery in Kathmandu Valley (1–2 days)."
-                            : "Pay upon delivery via nationwide courier (2–4 days)."
-                          : "Order recorded with sandbox reference; live gateway verification activates once merchant keys are connected."}
+                          ? "Pay when your order is delivered."
+                          : "Sandbox payment selection only. Payment gateway verification must be configured before accepting live online payments."}
                       </p>
                     </div>
 
                     {checkoutError && (
                       <p
                         role="alert"
-                        className="checkout-error-msg"
                         style={{
                           margin: 0,
-                          fontSize: "0.78rem",
                           color: "#fca5a5",
+                          fontSize: "0.8rem",
+                          lineHeight: 1.5,
                         }}
                       >
                         {checkoutError}
@@ -905,71 +1040,72 @@ export default function CartDrawer({
                   </form>
                 </div>
 
-                {/* Pinned Footer */}
+                {/* Order summary */}
                 <div
                   className="drawer-footer"
                   style={{
                     padding: "16px 20px",
                     borderTop: `1px solid ${BORDER_SUBTLE}`,
-                    backgroundColor: SURFACE_BG,
+                    background: SURFACE_BG,
                     display: "grid",
-                    gap: "8px",
+                    gap: "10px",
                     flexShrink: 0,
                   }}
                 >
                   <div
-                    className="summary-line"
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      fontSize: "0.84rem",
                       color: TEXT_MUTED,
+                      fontSize: "0.84rem",
                     }}
                   >
                     <span>Subtotal</span>
                     <span>{formatNpr(subtotal)}</span>
                   </div>
+
                   <div
-                    className="summary-line"
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      fontSize: "0.84rem",
                       color: TEXT_MUTED,
+                      fontSize: "0.84rem",
                     }}
                   >
-                    <span>Delivery ({district})</span>
+                    <span>Delivery</span>
+
                     <span>
                       {deliveryFee === 0
                         ? "Complimentary"
                         : formatNpr(deliveryFee)}
                     </span>
                   </div>
+
                   <div
-                    className="summary-line total-line"
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
+                      borderTop:
+                        "1px solid rgba(215,174,104,0.14)",
+                      paddingTop: "10px",
                       fontSize: "0.98rem",
                       fontWeight: 600,
-                      color: TEXT_PRIMARY,
-                      paddingTop: "6px",
-                      borderTop: "1px solid rgba(215, 174, 104, 0.14)",
-                      marginBottom: "4px",
                     }}
                   >
                     <span>Total</span>
+
                     <span style={{ color: GOLD_ACCENT }}>
                       {formatNpr(grandTotal)}
                     </span>
                   </div>
+
                   <button
                     type="submit"
                     form="nepal-checkout-form"
-                    disabled={placingOrder}
+                    disabled={placingOrder || items.length === 0}
                     style={{
                       width: "100%",
-                      minHeight: "42px",
+                      minHeight: "44px",
                       padding: "12px 16px",
                       borderRadius: "6px",
                       border: "none",
@@ -983,18 +1119,23 @@ export default function CartDrawer({
                       alignItems: "center",
                       justifyContent: "center",
                       gap: "8px",
-                      cursor: placingOrder ? "not-allowed" : "pointer",
+                      cursor: placingOrder
+                        ? "not-allowed"
+                        : "pointer",
                       opacity: placingOrder ? 0.7 : 1,
                     }}
                   >
                     <span>
                       {placingOrder
-                        ? "Confirming Order..."
+                        ? "Placing Order..."
                         : user
                           ? "Place Atelier Order"
                           : "Login to Place Order"}
                     </span>
-                    <ArrowRight size={16} aria-hidden="true" />
+
+                    {!placingOrder && (
+                      <ArrowRight size={16} />
+                    )}
                   </button>
                 </div>
               </>

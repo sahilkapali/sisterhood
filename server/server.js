@@ -1,58 +1,150 @@
+
+import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
+
 import { connectDB } from "./config/db.js";
+
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 
-dotenv.config();
-
 const app = express();
-const PORT = process.env.PORT || 5000;
 
-const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
+app.disable("x-powered-by");
+
+const PORT = Number(process.env.PORT) || 5000;
+
+const isProduction = process.env.NODE_ENV === "production";
+
+const allowedOrigins = (
+  process.env.CLIENT_URL ||
+  (isProduction ? "" : "http://localhost:5173")
+)
   .split(",")
-  .map((o) => o.trim().replace(/\/+$/, ""))
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      const normalized = origin ? origin.replace(/\/+$/, "") : "";
-      if (!origin || allowedOrigins.includes(normalized)) {
-        return callback(null, true);
-      }
-      const err = new Error("Not allowed by CORS");
-      err.status = 403;
-      return callback(err);
-    },
-    credentials: true,
-  })
-);
+if (!process.env.MONGODB_URI) {
+  throw new Error("MONGODB_URI is missing.");
+}
+
+if (!process.env.JWT_SECRET) {
+  throw new Error("JWT_SECRET is missing.");
+}
+
+if (isProduction && allowedOrigins.length === 0) {
+  throw new Error("CLIENT_URL must be configured in production.");
+}
+
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow requests without an Origin header, such as health checks.
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const normalizedOrigin = origin.replace(/\/+$/, "");
+
+    if (allowedOrigins.includes(normalizedOrigin)) {
+      return callback(null, true);
+    }
+
+    const error = new Error(
+      `Origin ${normalizedOrigin} is not allowed by CORS.`
+    );
+
+    error.status = 403;
+
+    return callback(error);
+  },
+
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+  ],
+
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
+
 app.use(express.json({ limit: "1mb" }));
 
+app.use(express.urlencoded({ extended: true }));
+
+// Health check
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", service: "sisterhood-api" });
+  res.status(200).json({
+    success: true,
+    status: "ok",
+    service: "sisterhood-api",
+    timestamp: new Date().toISOString(),
+  });
 });
 
+// API routes
 app.use("/api/auth", authRoutes);
+
 app.use("/api/products", productRoutes);
+
 app.use("/api/orders", orderRoutes);
 
+// Unknown routes
 app.use((req, res) => {
-  res.status(404).json({ message: "API route not found" });
+  res.status(404).json({
+    success: false,
+    message: "API route not found.",
+  });
 });
 
+// Global error handler
 app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(err.status || 500).json({
-    message: err.message || "Internal server error",
+  console.error("Server error:", err);
+
+  const statusCode = err.status || 500;
+
+  res.status(statusCode).json({
+    success: false,
+    message:
+      statusCode >= 500
+        ? "Internal server error."
+        : err.message || "Request failed.",
   });
 });
 
-connectDB().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Sisterhood API running on http://localhost:${PORT}`);
-  });
-});
+// Start server only after successful database connection.
+async function startServer() {
+  try {
+    await connectDB();
+
+    const server = app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Sisterhood API listening on port ${PORT}`);
+    });
+
+    const shutdown = (signal) => {
+      console.log(`${signal} received. Shutting down...`);
+
+      server.close(async () => {
+        const mongoose = await import("mongoose");
+
+        await mongoose.default.connection.close();
+
+        process.exit(0);
+      });
+    };
+
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
+  } catch (error) {
+    console.error("Failed to start Sisterhood API:", error.message);
+    process.exit(1);
+  }
+}
+
+startServer();
+
+export default app;
