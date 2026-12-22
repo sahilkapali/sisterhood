@@ -1,0 +1,42 @@
+import mongoose from "mongoose";
+
+const userSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: [true, "Name is required"],
+      trim: true,
+    },
+    email: {
+      type: String,
+      required: [true, "Email is required"],
+      unique: true,
+      lowercase: true,
+      trim: true,
+    },
+    passwordHash: {
+      type: String,
+      required: [true, "Password is required"],
+      select: false,
+    },
+    // Optional legacy field retained only so migration/login checks can detect stale docs
+    password: {
+      type: String,
+      select: false,
+    },
+    role: {
+      type: String,
+      enum: ["customer", "admin"],
+      default: "customer",
+    },
+    shippingAddress: {
+      fullName: { type: String, default: "" },
+      phone: { type: String, default: "" },
+      city: { type: String, default: "Kathmandu" },
+      addressLine: { type: String, default: "" },
+    },
+  },
+  { timestamps: true }
+);
+
+export default mongoose.model("User", userSchema);
