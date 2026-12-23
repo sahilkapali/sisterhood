@@ -1,12 +1,72 @@
 import React, { useMemo, useState } from "react";
 
-const ORDER_STATUSES = ["all", "placed", "confirmed", "dispatched", "delivered", "cancelled"];
+const ORDER_STATUSES = [
+  "all",
+  "placed",
+  "confirmed",
+  "dispatched",
+  "delivered",
+  "cancelled",
+];
 const LOW_STOCK_THRESHOLD = 5;
 
-function getPrimaryVariant(product) {
-  return Array.isArray(product?.variants) && product.variants.length > 0
-    ? product.variants[0]
-    : { priceNpr: product?.priceNpr ?? 0, stock: product?.stock ?? 0, size: "Standard", color: "Default" };
+// Allowed forward/cancellation transitions; backend remains authoritative (409).
+const ALLOWED_NEXT_STATUSES = {
+  placed: ["placed", "confirmed", "cancelled"],
+  confirmed: ["confirmed", "dispatched", "cancelled"],
+  dispatched: ["dispatched", "delivered"],
+  delivered: ["delivered"],
+  cancelled: ["cancelled"],
+};
+
+function normalizeVariants(product) {
+  if (Array.isArray(product?.variants) && product.variants.length > 0) {
+    return product.variants.map((v, idx) => ({
+      sku: v.sku || `VAR-${idx + 1}`,
+      size: v.size || "Standard",
+      color: v.color || "Default",
+      priceNpr: Number(v.priceNpr ?? product.priceNpr ?? 0),
+      stock: Number(v.stock ?? 0),
+      image: v.image || product.image || "",
+    }));
+  }
+  return [
+    {
+      sku: "DEFAULT",
+      size: "Standard",
+      color: "Default",
+      priceNpr: Number(product?.priceNpr ?? 0),
+      stock: Number(product?.stock ?? 0),
+      image: product?.image || "",
+    },
+  ];
+}
+
+function totalProductStock(product) {
+  return normalizeVariants(product).reduce(
+    (sum, v) => sum + Math.max(0, Number(v.stock || 0)),
+    0
+  );
+}
+
+function csvEscape(val) {
+  const s = String(val ?? "");
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function formatErrorHint(rawError) {
+  if (!rawError) return "";
+  const text = String(rawError);
+  if (/\b409\b|invalid transition|conflict/i.test(text)) {
+    return `${text} — Hint (409): Check allowed fulfillment transitions (e.g., placed → confirmed → dispatched → delivered, or cancel before dispatch).`;
+  }
+  if (/\b429\b|rate limit/i.test(text)) {
+    return `${text} — Hint (429): Too many requests; wait briefly before retrying.`;
+  }
+  if (/\b403\b|forbidden/i.test(text)) {
+    return `${text} — Hint (403): Role check rejected this action; re-sync /api/auth/me.`;
+  }
+  return text;
 }
 
 export default function AdminConsole({
@@ -28,7 +88,8 @@ export default function AdminConsole({
   const [statusFilter, setStatusFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
   const [expandedOrderId, setExpandedOrderId] = useState(null);
-  const [editingDrafts, setEditingDrafts] = useState({});
+  const [expandedProductId, setExpandedProductId] = useState(null);
+  const [variantDrafts, setVariantDrafts] = useState({});
   const [savingId, setSavingId] = useState(null);
 
   const [newProduct, setNewProduct] = useState({
@@ -39,18 +100,26 @@ export default function AdminConsole({
     image: "",
   });
 
-  // Derived KPI metrics
+  const displayError = useMemo(() => formatErrorHint(adminError), [adminError]);
+
   const kpis = useMemo(() => {
     const activeOrders = adminOrders.filter((o) => o.status !== "cancelled");
-    const revenueNpr = activeOrders.reduce((sum, o) => sum + Number(o.totalNpr || 0), 0);
+    const revenueNpr = activeOrders.reduce(
+      (sum, o) => sum + Number(o.totalNpr || 0),
+      0
+    );
     const pendingCount = adminOrders.filter((o) => o.status === "placed").length;
-    const lowStockCount = adminProducts.filter((p) => {
-      const stock = Number(getPrimaryVariant(p).stock ?? 0);
-      return stock > 0 && stock <= LOW_STOCK_THRESHOLD;
-    }).length;
-    const outOfStockCount = adminProducts.filter(
-      (p) => Number(getPrimaryVariant(p).stock ?? 0) <= 0
+    const archivedCount = adminProducts.filter(
+      (p) => p.isActive === false || p.archived === true
     ).length;
+
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+    for (const p of adminProducts) {
+      const stock = totalProductStock(p);
+      if (stock <= 0) outOfStockCount += 1;
+      else if (stock <= LOW_STOCK_THRESHOLD) lowStockCount += 1;
+    }
 
     return {
       totalOrders: adminOrders.length,
@@ -58,10 +127,10 @@ export default function AdminConsole({
       revenueNpr,
       lowStockCount,
       outOfStockCount,
+      archivedCount,
     };
   }, [adminOrders, adminProducts]);
 
-  // Filtered Orders
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return adminOrders.filter((o) => {
@@ -77,13 +146,15 @@ export default function AdminConsole({
     });
   }, [adminOrders, statusFilter, searchQuery]);
 
-  // Filtered Products
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return adminProducts.filter((p) => {
-      const stock = Number(getPrimaryVariant(p).stock ?? 0);
-      if (stockFilter === "low" && !(stock > 0 && stock <= LOW_STOCK_THRESHOLD)) return false;
+      const stock = totalProductStock(p);
+      const isArchived = p.isActive === false || p.archived === true;
+      if (stockFilter === "low" && !(stock > 0 && stock <= LOW_STOCK_THRESHOLD))
+        return false;
       if (stockFilter === "out" && stock > 0) return false;
+      if (stockFilter === "archived" && !isArchived) return false;
       if (!q) return true;
       return (
         String(p.name || "").toLowerCase().includes(q) ||
@@ -92,33 +163,52 @@ export default function AdminConsole({
     });
   }, [adminProducts, stockFilter, searchQuery]);
 
-  function getDraft(product) {
-    const primary = getPrimaryVariant(product);
-    return (
-      editingDrafts[product._id] || {
-        priceNpr: primary.priceNpr ?? product.priceNpr ?? 0,
-        stock: primary.stock ?? product.stock ?? 0,
-      }
+  function getDraftVariants(product) {
+    return variantDrafts[product._id] ?? normalizeVariants(product);
+  }
+
+  function updateVariantField(product, index, field, value) {
+    const current = getDraftVariants(product).map((v, i) =>
+      i === index
+        ? {
+            ...v,
+            [field]:
+              field === "priceNpr" || field === "stock"
+                ? Math.max(0, Number(value))
+                : value,
+          }
+        : v
     );
+    setVariantDrafts((prev) => ({ ...prev, [product._id]: current }));
   }
 
-  function updateDraft(productId, field, value) {
-    setEditingDrafts((prev) => {
-      const current = prev[productId] || {};
-      return {
-        ...prev,
-        [productId]: { ...current, [field]: value },
-      };
-    });
-  }
-
-  async function handleSaveProduct(product) {
-    const draft = getDraft(product);
+  async function handleSaveVariants(product) {
+    const variants = getDraftVariants(product);
+    const primaryPrice = Number(variants[0]?.priceNpr ?? product.priceNpr ?? 0);
+    const totalStock = variants.reduce(
+      (sum, v) => sum + Math.max(0, Number(v.stock || 0)),
+      0
+    );
     setSavingId(product._id);
     try {
       await onUpdateProduct(product._id, {
-        priceNpr: Number(draft.priceNpr),
-        stock: Number(draft.stock),
+        priceNpr: primaryPrice,
+        stock: totalStock,
+        variants,
+      });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleToggleArchive(product) {
+    const currentlyActive = !(product.isActive === false || product.archived === true);
+    const nextActive = !currentlyActive;
+    setSavingId(`archive-${product._id}`);
+    try {
+      await onUpdateProduct(product._id, {
+        isActive: nextActive,
+        archived: !nextActive,
       });
     } finally {
       setSavingId(null);
@@ -134,17 +224,78 @@ export default function AdminConsole({
     }
   }
 
+  function handleExportOrdersCsv() {
+    const headers = [
+      "orderNumber",
+      "status",
+      "paymentMethod",
+      "paymentStatus",
+      "deliveryZone",
+      "totalNpr",
+      "recipientName",
+      "phone",
+      "city",
+      "address",
+      "items",
+    ];
+    const rows = filteredOrders.map((o) => {
+      const itemsSummary = Array.isArray(o.items)
+        ? o.items.map((i) => `${i.name} x${i.quantity} (${i.priceNpr})`).join("; ")
+        : "";
+      return [
+        o.orderNumber,
+        o.status,
+        o.paymentMethod,
+        o.paymentStatus,
+        o.deliveryZone,
+        o.totalNpr ?? 0,
+        o.shippingAddress?.name || "",
+        o.shippingAddress?.phone || "",
+        o.shippingAddress?.city || "",
+        o.shippingAddress?.address || "",
+        itemsSummary,
+      ]
+        .map(csvEscape)
+        .join(",");
+    });
+
+    const csv = [headers.join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `sisterhood-orders-${statusFilter}-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async function handleCreateSubmit(e) {
     e.preventDefault();
     if (!newProduct.name.trim() || !newProduct.priceNpr) return;
+    const priceNpr = Number(newProduct.priceNpr);
+    const stock = Number(newProduct.stock || 0);
     setSavingId("create-product");
     try {
       await onCreateProduct({
         name: newProduct.name.trim(),
         category: newProduct.category.trim() || "General",
-        priceNpr: Number(newProduct.priceNpr),
-        stock: Number(newProduct.stock || 0),
+        priceNpr,
+        stock,
+        isActive: true,
         image: newProduct.image.trim(),
+        variants: [
+          {
+            sku: "STD-1",
+            size: "Standard",
+            color: "Default",
+            priceNpr,
+            stock,
+            image: newProduct.image.trim(),
+          },
+        ],
       });
       setNewProduct({ name: "", category: "", priceNpr: "", stock: "", image: "" });
     } finally {
@@ -190,9 +341,9 @@ export default function AdminConsole({
       </header>
 
       <main className="admin-main">
-        {adminError && (
+        {displayError && (
           <div role="alert" className="admin-alert-row">
-            <span>{adminError}</span>
+            <span>{displayError}</span>
             {onClearError && (
               <button type="button" onClick={onClearError}>
                 Dismiss
@@ -222,19 +373,32 @@ export default function AdminConsole({
             <small>Out of Stock</small>
             <strong>{kpis.outOfStockCount}</strong>
           </div>
+          <div>
+            <small>Archived</small>
+            <strong>{kpis.archivedCount}</strong>
+          </div>
         </div>
 
         {adminSection === "orders" ? (
           <section>
             <div className="admin-section-header">
               <h2>Orders Fulfillment</h2>
-              <input
-                type="search"
-                className="admin-search"
-                placeholder="Search order #, phone, zone, customer..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+              <div className="admin-topbar-actions">
+                <input
+                  type="search"
+                  className="admin-search"
+                  placeholder="Search order #, phone, zone, customer..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={handleExportOrdersCsv}
+                  disabled={filteredOrders.length === 0}
+                >
+                  Export CSV ({filteredOrders.length})
+                </button>
+              </div>
             </div>
 
             <div className="admin-filter-bar">
@@ -262,6 +426,9 @@ export default function AdminConsole({
               <ul>
                 {filteredOrders.map((o) => {
                   const isExpanded = expandedOrderId === o._id;
+                  const allowed = ALLOWED_NEXT_STATUSES[o.status] || ORDER_STATUSES.slice(1);
+                  const options = Array.from(new Set([o.status, ...allowed]));
+
                   return (
                     <li key={o._id} className="admin-order-card">
                       <div className="admin-order-row-main">
@@ -292,11 +459,11 @@ export default function AdminConsole({
                               handleStatusChange(o._id, e.target.value)
                             }
                           >
-                            <option value="placed">placed</option>
-                            <option value="confirmed">confirmed</option>
-                            <option value="dispatched">dispatched</option>
-                            <option value="delivered">delivered</option>
-                            <option value="cancelled">cancelled</option>
+                            {options.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
                           </select>
                         </div>
                       </div>
@@ -351,6 +518,7 @@ export default function AdminConsole({
                 { key: "all", label: `All (${adminProducts.length})` },
                 { key: "low", label: `Low Stock (${kpis.lowStockCount})` },
                 { key: "out", label: `Out of Stock (${kpis.outOfStockCount})` },
+                { key: "archived", label: `Archived (${kpis.archivedCount})` },
               ].map((item) => (
                 <button
                   key={item.key}
@@ -418,54 +586,120 @@ export default function AdminConsole({
             ) : (
               <ul>
                 {filteredProducts.map((p) => {
-                  const primary = getPrimaryVariant(p);
-                  const draft = getDraft(p);
-                  const stockNum = Number(primary.stock ?? 0);
-                  const stockClass =
-                    stockNum <= 0
-                      ? "badge-cancelled"
-                      : stockNum <= LOW_STOCK_THRESHOLD
-                      ? "badge-placed"
-                      : "badge-delivered";
+                  const variants = getDraftVariants(p);
+                  const stockNum = variants.reduce(
+                    (sum, v) => sum + Math.max(0, Number(v.stock || 0)),
+                    0
+                  );
+                  const isArchived =
+                    p.isActive === false || p.archived === true;
+                  const isExpanded = expandedProductId === p._id;
+                  const stockClass = isArchived
+                    ? "badge-cancelled"
+                    : stockNum <= 0
+                    ? "badge-cancelled"
+                    : stockNum <= LOW_STOCK_THRESHOLD
+                    ? "badge-placed"
+                    : "badge-delivered";
 
                   return (
-                    <li key={p._id} className="admin-product-row">
-                      <div className="admin-order-meta">
-                        <strong>{p.name}</strong>
-                        <span className="admin-muted-text">{p.category}</span>
-                        <span className={`admin-badge ${stockClass}`}>
-                          {stockNum <= 0
-                            ? "Out of stock"
-                            : stockNum <= LOW_STOCK_THRESHOLD
-                            ? `Low (${stockNum})`
-                            : "In stock"}
-                        </span>
+                    <li key={p._id} className="admin-order-card">
+                      <div className="admin-order-row-main">
+                        <div className="admin-order-meta">
+                          <strong>{p.name}</strong>
+                          <span className="admin-muted-text">{p.category}</span>
+                          <span className={`admin-badge ${stockClass}`}>
+                            {isArchived
+                              ? "Archived"
+                              : stockNum <= 0
+                              ? "Out of stock"
+                              : stockNum <= LOW_STOCK_THRESHOLD
+                              ? `Low (${stockNum})`
+                              : `In stock (${stockNum})`}
+                          </span>
+                          <span className="admin-muted-text">
+                            {variants.length} variant(s)
+                          </span>
+                        </div>
+
+                        <div className="admin-order-actions">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedProductId(isExpanded ? null : p._id)
+                            }
+                          >
+                            {isExpanded ? "Close Variants" : "Edit Variants"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingId === `archive-${p._id}`}
+                            onClick={() => handleToggleArchive(p)}
+                          >
+                            {savingId === `archive-${p._id}`
+                              ? "Updating..."
+                              : isArchived
+                              ? "Restore"
+                              : "Archive"}
+                          </button>
+                        </div>
                       </div>
-                      <input
-                        type="number"
-                        min="0"
-                        aria-label={`${p.name} price in NPR`}
-                        value={draft.priceNpr}
-                        onChange={(e) =>
-                          updateDraft(p._id, "priceNpr", e.target.value)
-                        }
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        aria-label={`${p.name} stock quantity`}
-                        value={draft.stock}
-                        onChange={(e) =>
-                          updateDraft(p._id, "stock", e.target.value)
-                        }
-                      />
-                      <button
-                        type="button"
-                        disabled={savingId === p._id}
-                        onClick={() => handleSaveProduct(p)}
-                      >
-                        {savingId === p._id ? "Saving..." : "Save"}
-                      </button>
+
+                      {isExpanded && (
+                        <div className="admin-order-details">
+                          {variants.map((v, idx) => (
+                            <div
+                              key={`${p._id}-${v.sku}-${idx}`}
+                              className="admin-order-row-main"
+                            >
+                              <span>
+                                <strong>{v.size}</strong> / {v.color} ({v.sku})
+                              </span>
+                              <div className="admin-order-actions">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  aria-label={`${p.name} variant ${idx + 1} price NPR`}
+                                  value={v.priceNpr}
+                                  onChange={(e) =>
+                                    updateVariantField(
+                                      p,
+                                      idx,
+                                      "priceNpr",
+                                      e.target.value
+                                    )
+                                  }
+                                />
+                                <input
+                                  type="number"
+                                  min="0"
+                                  aria-label={`${p.name} variant ${idx + 1} stock`}
+                                  value={v.stock}
+                                  onChange={(e) =>
+                                    updateVariantField(
+                                      p,
+                                      idx,
+                                      "stock",
+                                      e.target.value
+                                    )
+                                  }
+                                />
+                              </div>
+                            </div>
+                          ))}
+                          <div className="admin-order-actions">
+                            <button
+                              type="button"
+                              disabled={savingId === p._id}
+                              onClick={() => handleSaveVariants(p)}
+                            >
+                              {savingId === p._id
+                                ? "Saving..."
+                                : "Save Variants"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}
