@@ -1,3 +1,4 @@
+import "./styles/adminConsole.css";
 import React, {
   useState,
   useEffect,
