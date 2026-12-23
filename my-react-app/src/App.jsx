@@ -53,15 +53,6 @@ function normalizeFilterValue(candidate = "All") {
   return matched || String(candidate).trim() || "All";
 }
 
-function isAdminHashRoute(hashStr = "") {
-  const normalized = hashStr
-    .replace(/^#\/?/, "")
-    .trim()
-    .toLowerCase();
-
-  return normalized === "admin" || normalized.startsWith("admin/");
-}
-
 function parseHashRoute(hashStr = "") {
   let raw = hashStr.replace(/^#\/?/, "");
 
@@ -157,6 +148,14 @@ function setHashSafely(nextHash) {
   }
 }
 
+function sumVariantStock(product) {
+  if (!Array.isArray(product?.variants)) return 0;
+  return product.variants.reduce(
+    (acc, v) => acc + (Number(v?.stock) || 0),
+    0
+  );
+}
+
 export default function App() {
   const initialState = useMemo(
     () =>
@@ -222,6 +221,10 @@ export default function App() {
     requireForAdmin: false,
   });
 
+  // Server-verified role state (never rely solely on stale localStorage).
+  const [verifiedUser, setVerifiedUser] = useState(null);
+  const [roleVerifying, setRoleVerifying] = useState(false);
+
   // Admin panel state (isolated from storefront).
   const [adminOrders, setAdminOrders] = useState([]);
   const [adminProducts, setAdminProducts] = useState([]);
@@ -229,7 +232,21 @@ export default function App() {
   const [adminError, setAdminError] = useState("");
   const [adminStatusFilter, setAdminStatusFilter] = useState("all");
 
-  // Load products from the backend.
+  // Inline edits keyed by product _id: { priceNpr, stock }
+  const [productDrafts, setProductDrafts] = useState({});
+
+  // Create-product form state
+  const [newProductForm, setNewProductForm] = useState({
+    title: "",
+    slug: "",
+    category: "Women",
+    priceNpr: "6500",
+    colorName: "Obsidian",
+    variantStock: "10",
+    imageUrl: "",
+  });
+  const [creatingProduct, setCreatingProduct] = useState(false);
+
   const {
     products,
     loading: productsLoading,
@@ -243,15 +260,56 @@ export default function App() {
 
   const prefersReducedMotion = useReducedMotion();
 
-  const isAdmin = auth.user?.role === "admin";
+  const effectiveUser = verifiedUser ?? auth.user;
+  const isAdmin = effectiveUser?.role === "admin";
   const isAdminPanelActive = activeView === "admin";
 
   const triggerToast = useCallback((message) => {
     setToastMessage(message);
   }, []);
 
+  // Reconcile role from /api/auth/me whenever auth.user changes or admin opens.
+  const verifyRoleFromServer = useCallback(async () => {
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("token") ||
+          localStorage.getItem("sisterhood_token")
+        : null;
+
+    if (!auth.user && !token) {
+      setVerifiedUser(null);
+      return null;
+    }
+
+    setRoleVerifying(true);
+    try {
+      const res = await apiRequest("/auth/me");
+      const freshUser = res?.user || res?.data?.user || null;
+      if (freshUser) {
+        setVerifiedUser(freshUser);
+        return freshUser;
+      }
+      setVerifiedUser(auth.user || null);
+      return auth.user || null;
+    } catch {
+      // If /api/auth/me is unavailable, fall back to current session user.
+      setVerifiedUser(auth.user || null);
+      return auth.user || null;
+    } finally {
+      setRoleVerifying(false);
+    }
+  }, [auth.user]);
+
+  useEffect(() => {
+    if (!auth.user) {
+      setVerifiedUser(null);
+      return;
+    }
+    verifyRoleFromServer();
+  }, [auth.user, verifyRoleFromServer]);
+
   const loadAdminData = useCallback(async () => {
-    if (!auth.user || auth.user.role !== "admin") {
+    if (!effectiveUser || effectiveUser.role !== "admin") {
       return;
     }
 
@@ -269,14 +327,25 @@ export default function App() {
         apiRequest("/admin/products"),
       ]);
 
-      setAdminOrders(
-        Array.isArray(ordersRes?.orders) ? ordersRes.orders : []
-      );
-      setAdminProducts(
-        Array.isArray(productsRes?.products)
-          ? productsRes.products
-          : []
-      );
+      const loadedOrders = Array.isArray(ordersRes?.orders)
+        ? ordersRes.orders
+        : [];
+      const loadedProducts = Array.isArray(productsRes?.products)
+        ? productsRes.products
+        : [];
+
+      setAdminOrders(loadedOrders);
+      setAdminProducts(loadedProducts);
+
+      const drafts = {};
+      for (const p of loadedProducts) {
+        const firstVariant = Array.isArray(p.variants) ? p.variants[0] : null;
+        drafts[p._id] = {
+          priceNpr: String(p.priceNpr ?? ""),
+          stock: String(firstVariant?.stock ?? sumVariantStock(p)),
+        };
+      }
+      setProductDrafts(drafts);
     } catch (error) {
       setAdminError(
         error?.message || "Failed to load admin console data."
@@ -284,13 +353,40 @@ export default function App() {
     } finally {
       setAdminLoading(false);
     }
-  }, [auth.user, adminStatusFilter]);
+  }, [effectiveUser, adminStatusFilter]);
 
   useEffect(() => {
     if (isAdminPanelActive && isAdmin) {
       loadAdminData();
     }
   }, [isAdminPanelActive, isAdmin, loadAdminData]);
+
+  const adminKpis = useMemo(() => {
+    const totalOrders = adminOrders.length;
+    const pendingCod = adminOrders.filter(
+      (o) =>
+        o.paymentMethod === "cod" &&
+        o.paymentStatus === "pending" &&
+        o.status !== "cancelled"
+    ).length;
+    const valleyOrders = adminOrders.filter(
+      (o) => o.deliveryZone === "kathmandu_valley"
+    ).length;
+    const outsideValleyOrders = adminOrders.filter(
+      (o) => o.deliveryZone === "outside_valley"
+    ).length;
+    const lowStockProducts = adminProducts.filter(
+      (p) => sumVariantStock(p) <= 3 || !p.inStock
+    ).length;
+
+    return {
+      totalOrders,
+      pendingCod,
+      valleyOrders,
+      outsideValleyOrders,
+      lowStockProducts,
+    };
+  }, [adminOrders, adminProducts]);
 
   // Resolve the initially requested product after products load.
   useEffect(() => {
@@ -313,11 +409,7 @@ export default function App() {
       setActiveView("home");
       setHashSafely("#home");
     }
-  }, [
-    initialState,
-    products,
-    productsLoading,
-  ]);
+  }, [initialState, products, productsLoading]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -356,16 +448,12 @@ export default function App() {
     const tryScroll = () => {
       if (cancelled) return;
 
-      const element = document.getElementById(
-        pendingScroll.id
-      );
+      const element = document.getElementById(pendingScroll.id);
 
       if (element) {
         const headerOffset = 76;
-
         const position =
-          element.getBoundingClientRect().top +
-          window.scrollY;
+          element.getBoundingClientRect().top + window.scrollY;
 
         window.scrollTo({
           top: Math.max(0, position - headerOffset),
@@ -393,19 +481,12 @@ export default function App() {
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [
-    activeView,
-    isAdminPanelActive,
-    pendingScroll,
-    prefersReducedMotion,
-  ]);
+  }, [activeView, isAdminPanelActive, pendingScroll, prefersReducedMotion]);
 
   // Browser back/forward navigation.
   useEffect(() => {
     const handleHashChange = () => {
-      const parsed = parseHashRoute(
-        window.location.hash || ""
-      );
+      const parsed = parseHashRoute(window.location.hash || "");
 
       if (parsed.view === "admin") {
         setActiveView("admin");
@@ -430,10 +511,7 @@ export default function App() {
         if (matchingProduct) {
           setSelectedProduct(matchingProduct);
           setActiveView("product");
-          setPendingScroll({
-            topOnly: true,
-            behavior: "smooth",
-          });
+          setPendingScroll({ topOnly: true, behavior: "smooth" });
         }
 
         return;
@@ -441,44 +519,25 @@ export default function App() {
 
       if (parsed.view === "collections") {
         setActiveView("collections");
-
-        setPendingScroll({
-          topOnly: true,
-          behavior: "smooth",
-        });
-
+        setPendingScroll({ topOnly: true, behavior: "smooth" });
         return;
       }
 
       setActiveView("home");
 
       if (parsed.sectionId) {
-        setPendingScroll({
-          id: parsed.sectionId,
-          behavior: "smooth",
-        });
+        setPendingScroll({ id: parsed.sectionId, behavior: "smooth" });
       } else {
-        setPendingScroll({
-          topOnly: true,
-          behavior: "smooth",
-        });
+        setPendingScroll({ topOnly: true, behavior: "smooth" });
       }
     };
 
-    window.addEventListener(
-      "hashchange",
-      handleHashChange
-    );
-
-    return () =>
-      window.removeEventListener(
-        "hashchange",
-        handleHashChange
-      );
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
   }, [products]);
 
   const handleOpenAdmin = useCallback(
-    (section = "orders") => {
+    async (section = "orders") => {
       const targetSection = ["orders", "products"].includes(section)
         ? section
         : "orders";
@@ -491,7 +550,8 @@ export default function App() {
       setIsOrdersOpen(false);
       setIsSearchOpen(false);
 
-      if (!auth.user || auth.user.role !== "admin") {
+      const freshUser = await verifyRoleFromServer();
+      if (!freshUser || freshUser.role !== "admin") {
         setPendingCheckout(null);
         setAuthModal({
           open: true,
@@ -501,19 +561,14 @@ export default function App() {
         });
       }
     },
-    [auth.user]
+    [verifyRoleFromServer]
   );
 
-  const handleFilterChange = useCallback(
-    (nextFilter) => {
-      const normalized = normalizeFilterValue(nextFilter);
-
-      setActiveFilter(normalized);
-
-      setHashSafely(`#collections/${normalized}`);
-    },
-    []
-  );
+  const handleFilterChange = useCallback((nextFilter) => {
+    const normalized = normalizeFilterValue(nextFilter);
+    setActiveFilter(normalized);
+    setHashSafely(`#collections/${normalized}`);
+  }, []);
 
   const handleNavigate = useCallback(
     (nextView, payload = {}) => {
@@ -523,20 +578,11 @@ export default function App() {
       }
 
       if (nextView === "archive") {
-        const normalized = normalizeFilterValue(
-          payload?.filter || "All"
-        );
-
+        const normalized = normalizeFilterValue(payload?.filter || "All");
         setActiveView("collections");
         setActiveFilter(normalized);
-
         setHashSafely(`#archive/${normalized}`);
-
-        setPendingScroll({
-          topOnly: true,
-          behavior: "smooth",
-        });
-
+        setPendingScroll({ topOnly: true, behavior: "smooth" });
         return;
       }
 
@@ -553,23 +599,15 @@ export default function App() {
               : payload?.filter || "All";
 
         const normalized = normalizeFilterValue(rawFilter);
-
         setActiveFilter(normalized);
         setActiveView("home");
-
         setHashSafely(`#collections/${normalized}`);
-
-        setPendingScroll({
-          id: "home-collections",
-          behavior: "smooth",
-        });
-
+        setPendingScroll({ id: "home-collections", behavior: "smooth" });
         return;
       }
 
       if (nextView === "home") {
         setActiveView("home");
-
         setHashSafely("#home");
 
         if (payload?.scrollTarget || payload?.sectionId) {
@@ -578,29 +616,16 @@ export default function App() {
             behavior: "smooth",
           });
         } else {
-          setPendingScroll({
-            topOnly: true,
-            behavior: "smooth",
-          });
+          setPendingScroll({ topOnly: true, behavior: "smooth" });
         }
 
         return;
       }
 
-      if (
-        nextView === "about" ||
-        nextView === "contact"
-      ) {
+      if (nextView === "about" || nextView === "contact") {
         setActiveView("home");
-
-        setHashSafely(
-          nextView === "contact" ? "#contact" : "#about"
-        );
-
-        setPendingScroll({
-          id: "maison-footer",
-          behavior: "smooth",
-        });
+        setHashSafely(nextView === "contact" ? "#contact" : "#about");
+        setPendingScroll({ id: "maison-footer", behavior: "smooth" });
       }
     },
     [handleOpenAdmin]
@@ -608,43 +633,26 @@ export default function App() {
 
   const handleNavigateCollections = useCallback(
     (filter = "All") => {
-      handleNavigate("archive", {
-        filter: filter || "All",
-      });
+      handleNavigate("archive", { filter: filter || "All" });
     },
     [handleNavigate]
   );
 
-  const handleOpenProduct = useCallback(
-    (product) => {
-      if (!product) return;
+  const handleOpenProduct = useCallback((product) => {
+    if (!product) return;
 
-      setSelectedProduct(product);
-      setActiveView("product");
+    setSelectedProduct(product);
+    setActiveView("product");
 
-      const productIdentifier =
-        product.slug || product.id;
-
-      setHashSafely(
-        `#piece/${encodeURIComponent(
-          String(productIdentifier)
-        )}`
-      );
-
-      setPendingScroll({
-        topOnly: true,
-        behavior: "smooth",
-      });
-    },
-    []
-  );
+    const productIdentifier = product.slug || product.id;
+    setHashSafely(`#piece/${encodeURIComponent(String(productIdentifier))}`);
+    setPendingScroll({ topOnly: true, behavior: "smooth" });
+  }, []);
 
   const handleAddToBag = useCallback(
     (product, options = {}) => {
       if (!product) return;
-
       cart.addItem(product, options);
-
       triggerToast(
         `Added "${product.name || product.title}" to your Sisterhood Bag`
       );
@@ -655,13 +663,8 @@ export default function App() {
   const handleToggleWishlist = useCallback(
     (product) => {
       if (!product) return;
-
-      const alreadySaved = wishlist.isWishlisted(
-        product.id
-      );
-
+      const alreadySaved = wishlist.isWishlisted(product.id);
       wishlist.toggleWishlist(product.id);
-
       triggerToast(
         alreadySaved
           ? `Removed "${product.name}" from Wishlist`
@@ -681,74 +684,129 @@ export default function App() {
         triggerToast(`Order updated to ${nextStatus}`);
         await loadAdminData();
       } catch (error) {
-        triggerToast(
-          error?.message || "Failed to update order status."
-        );
+        triggerToast(error?.message || "Failed to update order status.");
       }
     },
     [loadAdminData, triggerToast]
   );
 
-  const handleUpdateProductStockOrPrice = useCallback(
-    async (productId, updates) => {
+  const handleSaveProductInline = useCallback(
+    async (product) => {
+      const draft = productDrafts[product._id];
+      if (!draft) return;
+
+      const nextPrice = Number(draft.priceNpr);
+      const nextStock = Math.max(0, Math.floor(Number(draft.stock) || 0));
+
+      if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+        triggerToast("Enter a valid NPR price greater than 0.");
+        return;
+      }
+
+      const updatedVariants = Array.isArray(product.variants) && product.variants.length > 0
+        ? product.variants.map((v, idx) =>
+            idx === 0 ? { ...v, stock: nextStock } : v
+          )
+        : [{ colorName: "Standard", stock: nextStock, image: product.images?.[0] || "" }];
+
       try {
-        await apiRequest(`/admin/products/${productId}`, {
+        await apiRequest(`/admin/products/${product._id}`, {
           method: "PATCH",
-          body: JSON.stringify(updates),
+          body: JSON.stringify({
+            priceNpr: nextPrice,
+            variants: updatedVariants,
+            inStock: nextStock > 0,
+          }),
         });
-        triggerToast("Product updated");
+        triggerToast(`Updated ${product.title} (NPR ${nextPrice})`);
         await loadAdminData();
       } catch (error) {
-        triggerToast(
-          error?.message || "Failed to update product."
-        );
+        triggerToast(error?.message || "Failed to update product.");
       }
     },
-    [loadAdminData, triggerToast]
+    [productDrafts, loadAdminData, triggerToast]
+  );
+
+  const handleCreateProduct = useCallback(
+    async (e) => {
+      e.preventDefault();
+      const priceNpr = Number(newProductForm.priceNpr);
+      const stock = Math.max(0, Math.floor(Number(newProductForm.variantStock) || 0));
+      const cleanTitle = newProductForm.title.trim();
+      const cleanSlug =
+        newProductForm.slug.trim() ||
+        cleanTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+
+      if (!cleanTitle || !cleanSlug || !Number.isFinite(priceNpr) || priceNpr <= 0) {
+        triggerToast("Title, slug, and valid NPR price are required.");
+        return;
+      }
+
+      const img = newProductForm.imageUrl.trim();
+      setCreatingProduct(true);
+      try {
+        await apiRequest("/admin/products", {
+          method: "POST",
+          body: JSON.stringify({
+            title: cleanTitle,
+            slug: cleanSlug,
+            category: newProductForm.category,
+            priceNpr,
+            inStock: stock > 0,
+            images: img ? [img] : [],
+            variants: [
+              {
+                colorName: newProductForm.colorName.trim() || "Standard",
+                stock,
+                image: img,
+              },
+            ],
+          }),
+        });
+        triggerToast(`Created ${cleanTitle}`);
+        setNewProductForm({
+          title: "",
+          slug: "",
+          category: "Women",
+          priceNpr: "6500",
+          colorName: "Obsidian",
+          variantStock: "10",
+          imageUrl: "",
+        });
+        await loadAdminData();
+      } catch (error) {
+        triggerToast(error?.message || "Failed to create product.");
+      } finally {
+        setCreatingProduct(false);
+      }
+    },
+    [newProductForm, loadAdminData, triggerToast]
   );
 
   // Submit orders to the backend.
   const finalizeOrder = useCallback(
     async (draftOrder) => {
-      if (!draftOrder || cart.items.length === 0) {
-        return;
-      }
+      if (!draftOrder || cart.items.length === 0) return;
 
       try {
         const payload = {
           items: cart.items.map((item) => ({
-            productId:
-              item.productId ||
-              item._id ||
-              undefined,
-
+            productId: item.productId || item._id || undefined,
             slug: item.slug || item.id,
-
             title: item.name || item.title,
-
-            colorName:
-              item.shade ||
-              item.color ||
-              item.colorName ||
-              "",
-
+            colorName: item.shade || item.color || item.colorName || "",
             size: item.size || "M",
-
-            quantity: Math.max(
-              1,
-              Number(item.quantity) || 1
-            ),
+            quantity: Math.max(1, Number(item.quantity) || 1),
           })),
-
           deliveryZone:
             draftOrder.deliveryZone ||
             (draftOrder.zone === "outside"
               ? "outside_valley"
               : "kathmandu_valley"),
-
-          paymentMethod:
-            draftOrder.paymentMethod || "cod",
-
+          paymentMethod: draftOrder.paymentMethod || "cod",
           shippingAddress: {
             fullName: draftOrder.customerName,
             phone: draftOrder.phone,
@@ -757,50 +815,32 @@ export default function App() {
           },
         };
 
-        const response = await apiRequest(
-          "/orders",
-          {
-            method: "POST",
-            body: JSON.stringify(payload),
-          }
-        );
+        const response = await apiRequest("/orders", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
 
-        const orderNumber =
-          response?.order?.orderNumber ||
-          "SH-CONFIRMED";
-
+        const orderNumber = response?.order?.orderNumber || "SH-CONFIRMED";
         setPendingCheckout(null);
-
         cart.clearCart();
-
         setIsCartOpen(false);
-
-        triggerToast(
-          `Sisterhood Atelier Order ${orderNumber} placed`
-        );
+        triggerToast(`Sisterhood Atelier Order ${orderNumber} placed`);
       } catch (error) {
-        triggerToast(
-          error?.message ||
-          "Could not complete your order."
-        );
+        triggerToast(error?.message || "Could not complete your order.");
       }
     },
     [cart, triggerToast]
   );
 
-  const handleRequireAuthForOrder = useCallback(
-    (draftOrder) => {
-      setPendingCheckout(draftOrder);
-
-      setAuthModal({
-        open: true,
-        mode: "login",
-        requireForOrder: true,
-        requireForAdmin: false,
-      });
-    },
-    []
-  );
+  const handleRequireAuthForOrder = useCallback((draftOrder) => {
+    setPendingCheckout(draftOrder);
+    setAuthModal({
+      open: true,
+      mode: "login",
+      requireForOrder: true,
+      requireForAdmin: false,
+    });
+  }, []);
 
   const handleAuthSuccess = useCallback(
     async (mode, payload) => {
@@ -810,6 +850,7 @@ export default function App() {
             ? await auth.register(payload)
             : await auth.login(payload);
 
+        const freshUser = (await verifyRoleFromServer()) || user;
         const requireForAdmin = authModal.requireForAdmin;
 
         setAuthModal({
@@ -819,43 +860,35 @@ export default function App() {
           requireForAdmin: false,
         });
 
-        if (requireForAdmin && user?.role !== "admin") {
+        if (requireForAdmin && freshUser?.role !== "admin") {
           setActiveView("home");
           setHashSafely("#home");
-          triggerToast(
-            "This account does not have admin privileges."
-          );
-          return { ok: true, user };
+          triggerToast("This account does not have admin privileges.");
+          return { ok: true, user: freshUser };
         }
 
         if (pendingCheckout) {
           await finalizeOrder(pendingCheckout);
-        } else if (requireForAdmin && user?.role === "admin") {
+        } else if (requireForAdmin && freshUser?.role === "admin") {
           setActiveView("admin");
           setHashSafely(`#admin/${adminSection}`);
           triggerToast("Signed in to Sisterhood Admin Console");
         } else {
-          triggerToast(
-            `Welcome, ${user?.name || "Member"}`
-          );
+          triggerToast(`Welcome, ${freshUser?.name || "Member"}`);
         }
 
-        return {
-          ok: true,
-          user,
-        };
+        return { ok: true, user: freshUser };
       } catch (error) {
         return {
           ok: false,
-          error:
-            error?.message ||
-            "Authentication failed.",
+          error: error?.message || "Authentication failed.",
         };
       }
     },
     [
       auth,
       authModal.requireForAdmin,
+      verifyRoleFromServer,
       pendingCheckout,
       finalizeOrder,
       adminSection,
@@ -863,19 +896,15 @@ export default function App() {
     ]
   );
 
-  // Calculate related products from the same data source.
   const relatedProducts = useMemo(() => {
     if (!selectedProduct) return [];
 
     return products
       .filter(
         (product) =>
-          String(product.id) !==
-            String(selectedProduct.id) &&
-          (
-            product.gender === selectedProduct.gender ||
-            product.category === selectedProduct.category
-          )
+          String(product.id) !== String(selectedProduct.id) &&
+          (product.gender === selectedProduct.gender ||
+            product.category === selectedProduct.category)
       )
       .slice(0, 4);
   }, [products, selectedProduct]);
@@ -887,33 +916,29 @@ export default function App() {
         <header className="admin-topbar">
           <div>
             <strong>Sisterhood Admin Console</strong>
-            <span> · {auth.user?.email || "Restricted"}</span>
+            <span> · {effectiveUser?.email || "Restricted"}</span>
+            <span>
+              {" "}
+              [Role: {roleVerifying ? "verifying..." : effectiveUser?.role || "guest"}]
+            </span>
           </div>
 
           <div className="admin-topbar-actions">
-            <button
-              type="button"
-              onClick={() => handleOpenAdmin("orders")}
-            >
+            <button type="button" onClick={() => handleOpenAdmin("orders")}>
               Orders
             </button>
-            <button
-              type="button"
-              onClick={() => handleOpenAdmin("products")}
-            >
+            <button type="button" onClick={() => handleOpenAdmin("products")}>
               Products
             </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate("home")}
-            >
+            <button type="button" onClick={() => handleNavigate("home")}>
               Customer Storefront
             </button>
-            {auth.user && (
+            {effectiveUser && (
               <button
                 type="button"
                 onClick={() => {
                   auth.logout();
+                  setVerifiedUser(null);
                   setAdminOrders([]);
                   setAdminProducts([]);
                   setActiveView("home");
@@ -928,7 +953,7 @@ export default function App() {
         </header>
 
         <main className="admin-main">
-          {!auth.user ? (
+          {!effectiveUser ? (
             <div className="admin-guard">
               <p>Admin sign-in is required to view this panel.</p>
               <button
@@ -947,11 +972,11 @@ export default function App() {
             </div>
           ) : !isAdmin ? (
             <div className="admin-guard">
-              <p>403 — This account does not have admin access.</p>
-              <button
-                type="button"
-                onClick={() => handleNavigate("home")}
-              >
+              <p>
+                403 — Current role is "{effectiveUser.role}". Admin privileges
+                are required.
+              </p>
+              <button type="button" onClick={() => handleNavigate("home")}>
                 Return to Customer Storefront
               </button>
             </div>
@@ -959,69 +984,207 @@ export default function App() {
             <div role="status">Loading admin console...</div>
           ) : adminError ? (
             <div role="alert">{adminError}</div>
-          ) : adminSection === "products" ? (
-            <section>
-              <h2>Products ({adminProducts.length})</h2>
-              <ul>
-                {adminProducts.map((p) => (
-                  <li key={p._id || p.slug}>
-                    <span>
-                      {p.title} ({p.slug}) — NPR {p.priceNpr}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleUpdateProductStockOrPrice(p._id, {
-                          inStock: !p.inStock,
-                        })
-                      }
-                    >
-                      {p.inStock ? "Mark Out of Stock" : "Mark In Stock"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
           ) : (
-            <section>
-              <div>
-                <h2>Orders ({adminOrders.length})</h2>
-                <select
-                  value={adminStatusFilter}
-                  onChange={(e) => setAdminStatusFilter(e.target.value)}
-                >
-                  <option value="all">All statuses</option>
-                  <option value="placed">Placed</option>
-                  <option value="confirmed">Confirmed</option>
-                  <option value="dispatched">Dispatched</option>
-                  <option value="delivered">Delivered</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
+            <>
+              <div className="admin-kpis">
+                <div>Orders: {adminKpis.totalOrders}</div>
+                <div>Pending COD: {adminKpis.pendingCod}</div>
+                <div>Valley: {adminKpis.valleyOrders}</div>
+                <div>Outside Valley: {adminKpis.outsideValleyOrders}</div>
+                <div>Low/Out Stock: {adminKpis.lowStockProducts}</div>
               </div>
 
-              <ul>
-                {adminOrders.map((o) => (
-                  <li key={o._id}>
-                    <span>
-                      {o.orderNumber} · {o.status} · NPR {o.totalNpr} ·{" "}
-                      {o.deliveryZone}
-                    </span>
-                    <select
-                      value={o.status}
+              {adminSection === "products" ? (
+                <section>
+                  <h2>Create Product</h2>
+                  <form onSubmit={handleCreateProduct} className="admin-create-form">
+                    <input
+                      type="text"
+                      placeholder="Title"
+                      value={newProductForm.title}
                       onChange={(e) =>
-                        handleUpdateOrderStatus(o._id, e.target.value)
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          title: e.target.value,
+                        }))
+                      }
+                      required
+                    />
+                    <input
+                      type="text"
+                      placeholder="Slug (optional)"
+                      value={newProductForm.slug}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          slug: e.target.value,
+                        }))
+                      }
+                    />
+                    <select
+                      value={newProductForm.category}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          category: e.target.value,
+                        }))
                       }
                     >
-                      <option value="placed">placed</option>
-                      <option value="confirmed">confirmed</option>
-                      <option value="dispatched">dispatched</option>
-                      <option value="delivered">delivered</option>
-                      <option value="cancelled">cancelled</option>
+                      <option value="Women">Women</option>
+                      <option value="Men">Men</option>
+                      <option value="Accessories">Accessories</option>
+                      <option value="Footwear">Footwear</option>
+                      <option value="Signature">Signature</option>
                     </select>
-                  </li>
-                ))}
-              </ul>
-            </section>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Price NPR"
+                      value={newProductForm.priceNpr}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          priceNpr: e.target.value,
+                        }))
+                      }
+                      required
+                    />
+                    <input
+                      type="text"
+                      placeholder="Color variant"
+                      value={newProductForm.colorName}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          colorName: e.target.value,
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Variant stock"
+                      value={newProductForm.variantStock}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          variantStock: e.target.value,
+                        }))
+                      }
+                    />
+                    <input
+                      type="url"
+                      placeholder="Image URL (optional)"
+                      value={newProductForm.imageUrl}
+                      onChange={(e) =>
+                        setNewProductForm((prev) => ({
+                          ...prev,
+                          imageUrl: e.target.value,
+                        }))
+                      }
+                    />
+                    <button type="submit" disabled={creatingProduct}>
+                      {creatingProduct ? "Creating..." : "Create Product"}
+                    </button>
+                  </form>
+
+                  <h2>Products ({adminProducts.length})</h2>
+                  <ul>
+                    {adminProducts.map((p) => {
+                      const draft = productDrafts[p._id] || {
+                        priceNpr: String(p.priceNpr ?? ""),
+                        stock: String(sumVariantStock(p)),
+                      };
+                      return (
+                        <li key={p._id || p.slug}>
+                          <span>
+                            <strong>{p.title}</strong> ({p.slug}) · Total Stock:{" "}
+                            {sumVariantStock(p)}
+                          </span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={draft.priceNpr}
+                            onChange={(e) =>
+                              setProductDrafts((prev) => ({
+                                ...prev,
+                                [p._id]: {
+                                  ...draft,
+                                  priceNpr: e.target.value,
+                                },
+                              }))
+                            }
+                            aria-label={`Price NPR for ${p.title}`}
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            value={draft.stock}
+                            onChange={(e) =>
+                              setProductDrafts((prev) => ({
+                                ...prev,
+                                [p._id]: {
+                                  ...draft,
+                                  stock: e.target.value,
+                                },
+                              }))
+                            }
+                            aria-label={`Stock for ${p.title}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveProductInline(p)}
+                          >
+                            Save
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ) : (
+                <section>
+                  <div>
+                    <h2>Orders ({adminOrders.length})</h2>
+                    <select
+                      value={adminStatusFilter}
+                      onChange={(e) => setAdminStatusFilter(e.target.value)}
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="placed">Placed</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="dispatched">Dispatched</option>
+                      <option value="delivered">Delivered</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                  </div>
+
+                  <ul>
+                    {adminOrders.map((o) => (
+                      <li key={o._id}>
+                        <span>
+                          {o.orderNumber} · {o.status} · {o.paymentMethod} (
+                          {o.paymentStatus}) · NPR {o.totalNpr} ·{" "}
+                          {o.deliveryZone}
+                        </span>
+                        <select
+                          value={o.status}
+                          onChange={(e) =>
+                            handleUpdateOrderStatus(o._id, e.target.value)
+                          }
+                        >
+                          <option value="placed">placed</option>
+                          <option value="confirmed">confirmed</option>
+                          <option value="dispatched">dispatched</option>
+                          <option value="delivered">delivered</option>
+                          <option value="cancelled">cancelled</option>
+                        </select>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
           )}
         </main>
 
@@ -1082,7 +1245,6 @@ export default function App() {
         onOpenCart={() => setIsCartOpen(true)}
         onOpenAuth={(mode = "login") => {
           setPendingCheckout(null);
-
           setAuthModal({
             open: true,
             mode,
@@ -1092,14 +1254,11 @@ export default function App() {
         }}
         onLogout={() => {
           auth.logout();
-
+          setVerifiedUser(null);
           setIsOrdersOpen(false);
-
-          triggerToast(
-            "Logged out of Sisterhood Atelier"
-          );
+          triggerToast("Logged out of Sisterhood Atelier");
         }}
-        user={auth.user}
+        user={effectiveUser}
         cartCount={cart.itemCount}
         wishlistCount={wishlist.wishlistCount}
       />
@@ -1109,17 +1268,9 @@ export default function App() {
           {activeView === "home" && (
             <motion.div
               key="view-home"
-              initial={
-                prefersReducedMotion
-                  ? false
-                  : { opacity: 0 }
-              }
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={
-                prefersReducedMotion
-                  ? undefined
-                  : { opacity: 0 }
-              }
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
               transition={{
                 duration: prefersReducedMotion ? 0.12 : 0.3,
               }}
@@ -1142,20 +1293,9 @@ export default function App() {
           {activeView === "collections" && (
             <motion.div
               key="view-collections"
-              initial={
-                prefersReducedMotion
-                  ? false
-                  : { opacity: 0, y: 12 }
-              }
-              animate={{
-                opacity: 1,
-                y: 0,
-              }}
-              exit={
-                prefersReducedMotion
-                  ? undefined
-                  : { opacity: 0 }
-              }
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
               transition={{
                 duration: prefersReducedMotion ? 0.12 : 0.3,
               }}
@@ -1175,20 +1315,9 @@ export default function App() {
           {activeView === "product" && selectedProduct && (
             <motion.div
               key={`view-product-${selectedProduct.id}`}
-              initial={
-                prefersReducedMotion
-                  ? false
-                  : { opacity: 0, y: 16 }
-              }
-              animate={{
-                opacity: 1,
-                y: 0,
-              }}
-              exit={
-                prefersReducedMotion
-                  ? undefined
-                  : { opacity: 0 }
-              }
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
               transition={{
                 duration: prefersReducedMotion ? 0.12 : 0.3,
               }}
@@ -1197,17 +1326,13 @@ export default function App() {
                 product={selectedProduct}
                 relatedProducts={relatedProducts}
                 onBack={() =>
-                  handleNavigate("collections", {
-                    filter: activeFilter,
-                  })
+                  handleNavigate("collections", { filter: activeFilter })
                 }
                 onOpenProduct={handleOpenProduct}
                 onQuickView={setQuickViewProduct}
                 onAddToBag={handleAddToBag}
                 onToggleWishlist={handleToggleWishlist}
-                isWishlisted={wishlist.isWishlisted(
-                  selectedProduct.id
-                )}
+                isWishlisted={wishlist.isWishlisted(selectedProduct.id)}
                 isProductWishlisted={wishlist.isWishlisted}
               />
             </motion.div>
@@ -1215,11 +1340,7 @@ export default function App() {
         </AnimatePresence>
 
         {productsLoading && (
-          <div
-            className="products-loading"
-            role="status"
-            aria-live="polite"
-          >
+          <div className="products-loading" role="status" aria-live="polite">
             Loading collection...
           </div>
         )}
@@ -1227,21 +1348,15 @@ export default function App() {
         {!productsLoading &&
           products.length === 0 &&
           activeView !== "product" && (
-            <div
-              className="products-empty"
-              role="status"
-            >
+            <div className="products-empty" role="status">
               No products are currently available.
             </div>
           )}
 
         {productsError && productsSource === "local" && (
-          <div
-            className="products-api-warning"
-            role="status"
-          >
-            Showing locally available products because the
-            product server is currently unavailable.
+          <div className="products-api-warning" role="status">
+            Showing locally available products because the product server is
+            currently unavailable.
           </div>
         )}
       </main>
@@ -1257,9 +1372,7 @@ export default function App() {
         onAddToBag={handleAddToBag}
         onToggleWishlist={handleToggleWishlist}
         isWishlisted={
-          quickViewProduct
-            ? wishlist.isWishlisted(quickViewProduct.id)
-            : false
+          quickViewProduct ? wishlist.isWishlisted(quickViewProduct.id) : false
         }
         onViewFullDetails={(product) => {
           setQuickViewProduct(null);
@@ -1272,15 +1385,13 @@ export default function App() {
         onClose={() => setIsCartOpen(false)}
         items={cart.items}
         subtotal={cart.subtotal}
-        user={auth.user}
+        user={effectiveUser}
         onRequireAuth={handleRequireAuthForOrder}
         onUpdateQuantity={cart.updateQuantity}
         onRemoveItem={cart.removeItem}
         onClearCart={cart.clearCart}
         onOrderConfirmed={(orderNumber) =>
-          triggerToast(
-            `Sisterhood Atelier Order ${orderNumber} placed`
-          )
+          triggerToast(`Sisterhood Atelier Order ${orderNumber} placed`)
         }
       />
 
@@ -1292,7 +1403,6 @@ export default function App() {
         onRemove={wishlist.removeFromWishlist}
         onMoveToBag={(product) => {
           handleAddToBag(product);
-
           setIsWishlistOpen(false);
           setIsCartOpen(true);
         }}
@@ -1305,7 +1415,7 @@ export default function App() {
       <OrdersDrawer
         open={isOrdersOpen}
         onClose={() => setIsOrdersOpen(false)}
-        user={auth.user}
+        user={effectiveUser}
       />
 
       <SearchOverlay
@@ -1327,7 +1437,6 @@ export default function App() {
         prefillPhone={pendingCheckout?.phone || ""}
         onClose={() => {
           setPendingCheckout(null);
-
           setAuthModal({
             open: false,
             mode: "login",
@@ -1346,30 +1455,19 @@ export default function App() {
             aria-live="polite"
             className="maison-toast"
             initial={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, y: 24 }
+              prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }
             }
             animate={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : { opacity: 1, y: 0 }
+              prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }
             }
             exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, y: 24 }
+              prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }
             }
             transition={{
               duration: prefersReducedMotion ? 0.12 : 0.22,
             }}
           >
-            <CheckCircle2
-              size={16}
-              className="toast-icon"
-              aria-hidden="true"
-            />
-
+            <CheckCircle2 size={16} className="toast-icon" aria-hidden="true" />
             <span>{toastMessage}</span>
           </motion.div>
         )}

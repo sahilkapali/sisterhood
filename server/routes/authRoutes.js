@@ -1,4 +1,3 @@
-
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -84,10 +83,12 @@ router.post("/register", async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
+    // Explicitly lock role to "customer" so callers cannot self-promote via body.
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       passwordHash,
+      role: "customer",
       shippingAddress: {
         phone: normalizedPhone,
       },
@@ -157,10 +158,24 @@ router.post("/login", async (req, res, next) => {
   }
 });
 
-router.get("/me", protect, async (req, res) => {
-  return res.json({
-    user: formatUser(req.user),
-  });
+router.get("/me", protect, async (req, res, next) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const freshUser = await User.findById(userId);
+
+    if (!freshUser) {
+      return res.status(404).json({
+        message: "User not found.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      user: formatUser(freshUser),
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 export default router;
