@@ -1,56 +1,46 @@
-import express from "express";
-import mongoose from "mongoose";
-import Product from "../models/Product.js";
+const express = require("express");
+const Product = require("../models/Product");
 
 const router = express.Router();
 
-router.get("/", async (req, res, next) => {
+router.get("/", async (req, res) => {
   try {
-    const { category, search, sort } = req.query;
-    const filter = {};
+    const filter = {
+      isActive: { $ne: false },
+      archived: { $ne: true },
+    };
 
-    if (category && category !== "All") {
-      filter.category = category;
+    if (typeof req.query.category === "string" && req.query.category.trim()) {
+      filter.category = req.query.category.trim();
     }
 
-    if (search && String(search).trim()) {
-      const q = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(q, "i");
-      filter.$or = [
-        { title: regex },
-        { subtitle: regex },
-        { description: regex },
-        { category: regex },
-      ];
-    }
-
-    let sortSpec = { createdAt: -1 };
-    if (sort === "price_asc") sortSpec = { priceNpr: 1 };
-    if (sort === "price_desc") sortSpec = { priceNpr: -1 };
-    if (sort === "featured") sortSpec = { isBestSeller: -1, createdAt: -1 };
-
-    const products = await Product.find(filter).sort(sortSpec);
+    const products = await Product.find(filter).sort({ createdAt: -1 }).lean();
     return res.json({ products });
   } catch (err) {
-    next(err);
+    console.error("GET /api/products error:", err);
+    return res.status(500).json({ message: "Failed to load products." });
   }
 });
 
-router.get("/:idOrSlug", async (req, res, next) => {
+router.get("/:id", async (req, res) => {
   try {
-    const { idOrSlug } = req.params;
-    const query = mongoose.Types.ObjectId.isValid(idOrSlug)
-      ? { $or: [{ _id: idOrSlug }, { slug: idOrSlug }] }
-      : { slug: idOrSlug };
+    const product = await Product.findOne({
+      _id: req.params.id,
+      isActive: { $ne: false },
+      archived: { $ne: true },
+    }).lean();
 
-    const product = await Product.findOne(query);
     if (!product) {
-      return res.status(404).json({ message: "Product not found" });
+      return res.status(404).json({ message: "Product not found." });
     }
     return res.json({ product });
   } catch (err) {
-    next(err);
+    if (err.name === "CastError") {
+      return res.status(400).json({ message: "Invalid product ID." });
+    }
+    console.error("GET /api/products/:id error:", err);
+    return res.status(500).json({ message: "Failed to load product." });
   }
 });
 
-export default router;
+module.exports = router;
