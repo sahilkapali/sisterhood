@@ -1,8 +1,10 @@
-
 import "dotenv/config";
 
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import mongoose from "mongoose";
 
 import { connectDB } from "./config/db.js";
 
@@ -13,6 +15,7 @@ import orderRoutes from "./routes/orderRoutes.js";
 const app = express();
 
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
 
 const PORT = Number(process.env.PORT) || 5000;
 
@@ -70,7 +73,33 @@ const corsOptions = {
   credentials: true,
 };
 
+app.use(helmet());
+
 app.use(cors(corsOptions));
+
+const globalApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many requests. Please try again later.",
+  },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many authentication attempts. Please try again in 15 minutes.",
+  },
+});
+
+app.use("/api", globalApiLimiter);
 
 app.use(express.json({ limit: "1mb" }));
 
@@ -87,7 +116,7 @@ app.get("/api/health", (req, res) => {
 });
 
 // API routes
-app.use("/api/auth", authRoutes);
+app.use("/api/auth", authLimiter, authRoutes);
 
 app.use("/api/products", productRoutes);
 
@@ -129,9 +158,7 @@ async function startServer() {
       console.log(`${signal} received. Shutting down...`);
 
       server.close(async () => {
-        const mongoose = await import("mongoose");
-
-        await mongoose.default.connection.close();
+        await mongoose.connection.close();
 
         process.exit(0);
       });
