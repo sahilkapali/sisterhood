@@ -11,6 +11,8 @@ import { connectDB } from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
+import adminOrderRoutes from "./routes/adminOrderRoutes.js";
+import adminProductRoutes from "./routes/adminProductRoutes.js";
 
 const app = express();
 
@@ -121,6 +123,10 @@ app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/products", productRoutes);
 
 app.use("/api/orders", orderRoutes);
+
+app.use("/api/admin", adminOrderRoutes);
+
+app.use("/api/admin", adminProductRoutes);
 
 // Unknown routes
 app.use((req, res) => {

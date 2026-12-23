@@ -8,6 +8,7 @@ import {
   User,
   LogOut,
   Package,
+  Shield,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -41,6 +42,7 @@ export default function Navbar({
 
   const currentView = activeView ?? view ?? "home";
   const firstName = user?.name?.trim()?.split(/\s+/)[0] || "";
+  const isAdmin = user?.role === "admin";
 
   useEffect(() => {
     const syncScrollState = () => {
@@ -245,6 +247,18 @@ export default function Navbar({
               </button>
             )}
 
+            {isAdmin && (
+              <button
+                type="button"
+                className="icon-nav-btn"
+                onClick={() => onNavigate?.("admin", { section: "orders" })}
+                aria-label="Admin Console"
+                title="Admin Console"
+              >
+                <Shield size={17} aria-hidden="true" />
+              </button>
+            )}
+
             {user && (
               <button
                 type="button"
@@ -371,6 +385,19 @@ export default function Navbar({
             </div>
 
             <div className="mobile-nav-utilities">
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-outline full-width"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onNavigate?.("admin", { section: "orders" });
+                  }}
+                >
+                  <Shield size={15} aria-hidden="true" /> Admin Console
+                </button>
+              )}
+
               {user ? (
                 <>
                   <button

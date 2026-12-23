@@ -1,4 +1,3 @@
-
 import React, {
   useState,
   useEffect,
@@ -25,8 +24,6 @@ import OrdersDrawer from "./components/OrdersDrawer.jsx";
 import SearchOverlay from "./components/SearchOverlay.jsx";
 import AuthModal from "./components/AuthModal.jsx";
 import Footer from "./components/Footer.jsx";
-
-import { PRODUCTS as LOCAL_PRODUCTS } from "./data/products.js";
 
 import { useProducts } from "./hooks/useProduct.js";
 import { useCart } from "./hooks/useCart.js";
@@ -56,6 +53,15 @@ function normalizeFilterValue(candidate = "All") {
   return matched || String(candidate).trim() || "All";
 }
 
+function isAdminHashRoute(hashStr = "") {
+  const normalized = hashStr
+    .replace(/^#\/?/, "")
+    .trim()
+    .toLowerCase();
+
+  return normalized === "admin" || normalized.startsWith("admin/");
+}
+
 function parseHashRoute(hashStr = "") {
   let raw = hashStr.replace(/^#\/?/, "");
 
@@ -63,6 +69,21 @@ function parseHashRoute(hashStr = "") {
     raw = decodeURIComponent(raw);
   } catch {
     // Keep the original route if malformed encoding is supplied.
+  }
+
+  if (raw === "admin" || raw.startsWith("admin/")) {
+    const subRoute = raw.slice("admin".length).replace(/^\/+/, "");
+    const section = subRoute.split("/")[0] || "orders";
+
+    return {
+      view: "admin",
+      adminSection: ["orders", "products"].includes(section)
+        ? section
+        : "orders",
+      filter: "All",
+      productId: null,
+      scrollTop: true,
+    };
   }
 
   if (!raw || raw === "home") {
@@ -142,6 +163,7 @@ export default function App() {
       typeof window === "undefined"
         ? {
             view: "home",
+            adminSection: "orders",
             filter: "All",
             productId: null,
             scrollTop: true,
@@ -152,6 +174,10 @@ export default function App() {
 
   const [activeView, setActiveView] = useState(
     initialState.view
+  );
+
+  const [adminSection, setAdminSection] = useState(
+    initialState.adminSection || "orders"
   );
 
   const [activeFilter, setActiveFilter] = useState(
@@ -193,7 +219,15 @@ export default function App() {
     open: false,
     mode: "login",
     requireForOrder: false,
+    requireForAdmin: false,
   });
+
+  // Admin panel state (isolated from storefront).
+  const [adminOrders, setAdminOrders] = useState([]);
+  const [adminProducts, setAdminProducts] = useState([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [adminStatusFilter, setAdminStatusFilter] = useState("all");
 
   // Load products from the backend.
   const {
@@ -208,6 +242,55 @@ export default function App() {
   const auth = useAuth();
 
   const prefersReducedMotion = useReducedMotion();
+
+  const isAdmin = auth.user?.role === "admin";
+  const isAdminPanelActive = activeView === "admin";
+
+  const triggerToast = useCallback((message) => {
+    setToastMessage(message);
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    if (!auth.user || auth.user.role !== "admin") {
+      return;
+    }
+
+    setAdminLoading(true);
+    setAdminError("");
+
+    try {
+      const orderQuery =
+        adminStatusFilter && adminStatusFilter !== "all"
+          ? `?status=${encodeURIComponent(adminStatusFilter)}`
+          : "";
+
+      const [ordersRes, productsRes] = await Promise.all([
+        apiRequest(`/admin/orders${orderQuery}`),
+        apiRequest("/admin/products"),
+      ]);
+
+      setAdminOrders(
+        Array.isArray(ordersRes?.orders) ? ordersRes.orders : []
+      );
+      setAdminProducts(
+        Array.isArray(productsRes?.products)
+          ? productsRes.products
+          : []
+      );
+    } catch (error) {
+      setAdminError(
+        error?.message || "Failed to load admin console data."
+      );
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [auth.user, adminStatusFilter]);
+
+  useEffect(() => {
+    if (isAdminPanelActive && isAdmin) {
+      loadAdminData();
+    }
+  }, [isAdminPanelActive, isAdmin, loadAdminData]);
 
   // Resolve the initially requested product after products load.
   useEffect(() => {
@@ -236,10 +319,6 @@ export default function App() {
     productsLoading,
   ]);
 
-  const triggerToast = useCallback((message) => {
-    setToastMessage(message);
-  }, []);
-
   useEffect(() => {
     if (!toastMessage) return;
 
@@ -251,9 +330,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Handle page scrolling.
+  // Handle page scrolling (disabled inside admin console).
   useEffect(() => {
-    if (!pendingScroll) return;
+    if (isAdminPanelActive || !pendingScroll) return;
 
     if (pendingScroll.topOnly) {
       window.scrollTo({
@@ -316,6 +395,7 @@ export default function App() {
     };
   }, [
     activeView,
+    isAdminPanelActive,
     pendingScroll,
     prefersReducedMotion,
   ]);
@@ -326,6 +406,16 @@ export default function App() {
       const parsed = parseHashRoute(
         window.location.hash || ""
       );
+
+      if (parsed.view === "admin") {
+        setActiveView("admin");
+        setAdminSection(parsed.adminSection || "orders");
+        setIsCartOpen(false);
+        setIsWishlistOpen(false);
+        setIsOrdersOpen(false);
+        setIsSearchOpen(false);
+        return;
+      }
 
       setActiveFilter(parsed.filter);
 
@@ -387,6 +477,33 @@ export default function App() {
       );
   }, [products]);
 
+  const handleOpenAdmin = useCallback(
+    (section = "orders") => {
+      const targetSection = ["orders", "products"].includes(section)
+        ? section
+        : "orders";
+
+      setAdminSection(targetSection);
+      setActiveView("admin");
+      setHashSafely(`#admin/${targetSection}`);
+      setIsCartOpen(false);
+      setIsWishlistOpen(false);
+      setIsOrdersOpen(false);
+      setIsSearchOpen(false);
+
+      if (!auth.user || auth.user.role !== "admin") {
+        setPendingCheckout(null);
+        setAuthModal({
+          open: true,
+          mode: "login",
+          requireForOrder: false,
+          requireForAdmin: true,
+        });
+      }
+    },
+    [auth.user]
+  );
+
   const handleFilterChange = useCallback(
     (nextFilter) => {
       const normalized = normalizeFilterValue(nextFilter);
@@ -400,6 +517,11 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (nextView, payload = {}) => {
+      if (nextView === "admin") {
+        handleOpenAdmin(payload?.section || "orders");
+        return;
+      }
+
       if (nextView === "archive") {
         const normalized = normalizeFilterValue(
           payload?.filter || "All"
@@ -481,7 +603,7 @@ export default function App() {
         });
       }
     },
-    []
+    [handleOpenAdmin]
   );
 
   const handleNavigateCollections = useCallback(
@@ -547,6 +669,42 @@ export default function App() {
       );
     },
     [wishlist, triggerToast]
+  );
+
+  const handleUpdateOrderStatus = useCallback(
+    async (orderId, nextStatus) => {
+      try {
+        await apiRequest(`/admin/orders/${orderId}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        triggerToast(`Order updated to ${nextStatus}`);
+        await loadAdminData();
+      } catch (error) {
+        triggerToast(
+          error?.message || "Failed to update order status."
+        );
+      }
+    },
+    [loadAdminData, triggerToast]
+  );
+
+  const handleUpdateProductStockOrPrice = useCallback(
+    async (productId, updates) => {
+      try {
+        await apiRequest(`/admin/products/${productId}`, {
+          method: "PATCH",
+          body: JSON.stringify(updates),
+        });
+        triggerToast("Product updated");
+        await loadAdminData();
+      } catch (error) {
+        triggerToast(
+          error?.message || "Failed to update product."
+        );
+      }
+    },
+    [loadAdminData, triggerToast]
   );
 
   // Submit orders to the backend.
@@ -638,6 +796,7 @@ export default function App() {
         open: true,
         mode: "login",
         requireForOrder: true,
+        requireForAdmin: false,
       });
     },
     []
@@ -651,14 +810,30 @@ export default function App() {
             ? await auth.register(payload)
             : await auth.login(payload);
 
+        const requireForAdmin = authModal.requireForAdmin;
+
         setAuthModal({
           open: false,
           mode: "login",
           requireForOrder: false,
+          requireForAdmin: false,
         });
+
+        if (requireForAdmin && user?.role !== "admin") {
+          setActiveView("home");
+          setHashSafely("#home");
+          triggerToast(
+            "This account does not have admin privileges."
+          );
+          return { ok: true, user };
+        }
 
         if (pendingCheckout) {
           await finalizeOrder(pendingCheckout);
+        } else if (requireForAdmin && user?.role === "admin") {
+          setActiveView("admin");
+          setHashSafely(`#admin/${adminSection}`);
+          triggerToast("Signed in to Sisterhood Admin Console");
         } else {
           triggerToast(
             `Welcome, ${user?.name || "Member"}`
@@ -680,8 +855,10 @@ export default function App() {
     },
     [
       auth,
+      authModal.requireForAdmin,
       pendingCheckout,
       finalizeOrder,
+      adminSection,
       triggerToast,
     ]
   );
@@ -703,6 +880,197 @@ export default function App() {
       .slice(0, 4);
   }, [products, selectedProduct]);
 
+  // Separate Admin Console shell (no customer Navbar, CartDrawer, WishlistDrawer, or Footer).
+  if (isAdminPanelActive) {
+    return (
+      <div className="admin-shell">
+        <header className="admin-topbar">
+          <div>
+            <strong>Sisterhood Admin Console</strong>
+            <span> · {auth.user?.email || "Restricted"}</span>
+          </div>
+
+          <div className="admin-topbar-actions">
+            <button
+              type="button"
+              onClick={() => handleOpenAdmin("orders")}
+            >
+              Orders
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenAdmin("products")}
+            >
+              Products
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigate("home")}
+            >
+              Customer Storefront
+            </button>
+            {auth.user && (
+              <button
+                type="button"
+                onClick={() => {
+                  auth.logout();
+                  setAdminOrders([]);
+                  setAdminProducts([]);
+                  setActiveView("home");
+                  setHashSafely("#home");
+                  triggerToast("Logged out");
+                }}
+              >
+                Logout
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="admin-main">
+          {!auth.user ? (
+            <div className="admin-guard">
+              <p>Admin sign-in is required to view this panel.</p>
+              <button
+                type="button"
+                onClick={() =>
+                  setAuthModal({
+                    open: true,
+                    mode: "login",
+                    requireForOrder: false,
+                    requireForAdmin: true,
+                  })
+                }
+              >
+                Sign In as Admin
+              </button>
+            </div>
+          ) : !isAdmin ? (
+            <div className="admin-guard">
+              <p>403 — This account does not have admin access.</p>
+              <button
+                type="button"
+                onClick={() => handleNavigate("home")}
+              >
+                Return to Customer Storefront
+              </button>
+            </div>
+          ) : adminLoading ? (
+            <div role="status">Loading admin console...</div>
+          ) : adminError ? (
+            <div role="alert">{adminError}</div>
+          ) : adminSection === "products" ? (
+            <section>
+              <h2>Products ({adminProducts.length})</h2>
+              <ul>
+                {adminProducts.map((p) => (
+                  <li key={p._id || p.slug}>
+                    <span>
+                      {p.title} ({p.slug}) — NPR {p.priceNpr}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateProductStockOrPrice(p._id, {
+                          inStock: !p.inStock,
+                        })
+                      }
+                    >
+                      {p.inStock ? "Mark Out of Stock" : "Mark In Stock"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            <section>
+              <div>
+                <h2>Orders ({adminOrders.length})</h2>
+                <select
+                  value={adminStatusFilter}
+                  onChange={(e) => setAdminStatusFilter(e.target.value)}
+                >
+                  <option value="all">All statuses</option>
+                  <option value="placed">Placed</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="dispatched">Dispatched</option>
+                  <option value="delivered">Delivered</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              <ul>
+                {adminOrders.map((o) => (
+                  <li key={o._id}>
+                    <span>
+                      {o.orderNumber} · {o.status} · NPR {o.totalNpr} ·{" "}
+                      {o.deliveryZone}
+                    </span>
+                    <select
+                      value={o.status}
+                      onChange={(e) =>
+                        handleUpdateOrderStatus(o._id, e.target.value)
+                      }
+                    >
+                      <option value="placed">placed</option>
+                      <option value="confirmed">confirmed</option>
+                      <option value="dispatched">dispatched</option>
+                      <option value="delivered">delivered</option>
+                      <option value="cancelled">cancelled</option>
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </main>
+
+        <AuthModal
+          isOpen={authModal.open}
+          initialMode="login"
+          requireForOrder={false}
+          prefillName=""
+          prefillPhone=""
+          onClose={() =>
+            setAuthModal({
+              open: false,
+              mode: "login",
+              requireForOrder: false,
+              requireForAdmin: false,
+            })
+          }
+          onSuccess={handleAuthSuccess}
+          onToast={triggerToast}
+        />
+
+        <AnimatePresence>
+          {toastMessage && (
+            <motion.div
+              role="status"
+              aria-live="polite"
+              className="maison-toast"
+              initial={
+                prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }
+              }
+              animate={
+                prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }
+              }
+              exit={
+                prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }
+              }
+              transition={{
+                duration: prefersReducedMotion ? 0.12 : 0.22,
+              }}
+            >
+              <CheckCircle2 size={16} className="toast-icon" aria-hidden="true" />
+              <span>{toastMessage}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <Navbar
@@ -719,6 +1087,7 @@ export default function App() {
             open: true,
             mode,
             requireForOrder: false,
+            requireForAdmin: false,
           });
         }}
         onLogout={() => {
@@ -963,6 +1332,7 @@ export default function App() {
             open: false,
             mode: "login",
             requireForOrder: false,
+            requireForAdmin: false,
           });
         }}
         onSuccess={handleAuthSuccess}
