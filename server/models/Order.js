@@ -1,5 +1,10 @@
 import mongoose from "mongoose";
 
+const intValidator = {
+  validator: Number.isInteger,
+  message: "Value must be an integer",
+};
+
 const orderItemSchema = new mongoose.Schema(
   {
     product: {
@@ -11,8 +16,18 @@ const orderItemSchema = new mongoose.Schema(
     title: { type: String, required: true, trim: true },
     colorName: { type: String, default: "", trim: true },
     size: { type: String, default: "M", trim: true },
-    quantity: { type: Number, required: true, min: 1 },
-    unitPriceNpr: { type: Number, required: true, min: 0 },
+    quantity: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: intValidator,
+    },
+    unitPriceNpr: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: intValidator,
+    },
   },
   { _id: false }
 );
@@ -26,15 +41,37 @@ const orderSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    items: { type: [orderItemSchema], required: true },
+    items: {
+      type: [orderItemSchema],
+      required: true,
+      validate: {
+        validator: (arr) => Array.isArray(arr) && arr.length > 0,
+        message: "Order must contain at least one item",
+      },
+    },
     deliveryZone: {
       type: String,
       enum: ["kathmandu_valley", "outside_valley"],
       default: "kathmandu_valley",
     },
-    subtotalNpr: { type: Number, required: true, min: 0 },
-    shippingFeeNpr: { type: Number, required: true, min: 0 },
-    totalNpr: { type: Number, required: true, min: 0 },
+    subtotalNpr: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: intValidator,
+    },
+    shippingFeeNpr: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: intValidator,
+    },
+    totalNpr: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: intValidator,
+    },
     paymentMethod: {
       type: String,
       enum: ["cod", "esewa_sandbox", "khalti_sandbox"],
@@ -45,6 +82,8 @@ const orderSchema = new mongoose.Schema(
       enum: ["pending", "paid", "failed"],
       default: "pending",
     },
+    paymentRef: { type: String, default: "", trim: true },
+    idempotencyKey: { type: String, unique: true, sparse: true, trim: true },
     status: {
       type: String,
       enum: ["placed", "confirmed", "dispatched", "delivered", "cancelled"],
@@ -53,11 +92,14 @@ const orderSchema = new mongoose.Schema(
     shippingAddress: {
       fullName: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true },
+      district: { type: String, default: "", trim: true },
       city: { type: String, required: true, trim: true },
       addressLine: { type: String, required: true, trim: true },
     },
   },
   { timestamps: true }
 );
+
+orderSchema.index({ user: 1, createdAt: -1 });
 
 export default mongoose.model("Order", orderSchema);
