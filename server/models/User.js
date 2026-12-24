@@ -44,6 +44,16 @@ const userSchema = new mongoose.Schema(
       city: { type: String, default: "Kathmandu", trim: true },
       addressLine: { type: String, default: "", trim: true },
     },
+    resetPasswordTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
   },
   { timestamps: true }
 );

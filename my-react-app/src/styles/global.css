@@ -95,6 +95,12 @@
 }
 
 @layer base {
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
   body {
     background-color: var(--bg-primary);
     color: var(--text-primary);
@@ -183,6 +189,12 @@
     border: 1px solid var(--border-gold);
   }
 
+  .badge-soldout {
+    background-color: rgba(21, 18, 16, 0.9);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.5);
+  }
+
   .btn-primary,
   .btn-primary-dark,
   .btn-primary-gold,
@@ -217,6 +229,13 @@
     background-color: var(--accent-crimson);
     border-color: var(--accent-crimson);
     color: #ffffff;
+  }
+
+  .btn-primary-gold:disabled,
+  .btn-primary:disabled,
+  .btn-primary-dark:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .btn-outline,
@@ -656,7 +675,6 @@
     backdrop-filter: blur(4px);
     display: flex;
     justify-content: flex-end;
-    -webkit-overflow-scrolling: touch;
   }
 
   .mobile-nav-panel {
@@ -665,7 +683,6 @@
     height: 100%;
     max-height: 100dvh;
     overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
     background-color: var(--bg-primary);
     color: var(--text-primary);
     padding: 1.35rem;
@@ -966,12 +983,14 @@
   }
 
   .home-collections-section .eyebrow-gold,
-  .collections-page .eyebrow-gold {
+  .collections-page .eyebrow-gold,
+  .product-details-page .eyebrow-gold {
     color: var(--accent-gold-soft);
   }
 
   .home-collections-section .section-title,
-  .collections-page h1 {
+  .collections-page h1,
+  .product-details-page .details-info h1 {
     color: var(--text-on-dark);
   }
 
@@ -1426,7 +1445,6 @@
     align-items: center;
     justify-content: center;
     padding: 1.1rem;
-    -webkit-overflow-scrolling: touch;
   }
 
   .modal-close-btn {
@@ -1453,7 +1471,6 @@
     max-width: 920px;
     max-height: 90dvh;
     overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
     background-color: var(--bg-surface);
     color: var(--text-primary);
     border: 1px solid var(--accent-gold);
@@ -1639,7 +1656,6 @@
     backdrop-filter: blur(4px);
     display: flex;
     justify-content: flex-end;
-    -webkit-overflow-scrolling: touch;
   }
 
   .side-drawer {
@@ -1652,7 +1668,6 @@
     display: flex;
     flex-direction: column;
     box-shadow: var(--shadow-md);
-    -webkit-overflow-scrolling: touch;
   }
 
   .drawer-header {
@@ -1926,7 +1941,6 @@
     backdrop-filter: blur(6px);
     overflow-y: auto;
     padding: 1.5rem 0;
-    -webkit-overflow-scrolling: touch;
   }
 
   .search-overlay-panel {
@@ -2125,6 +2139,17 @@
     object-fit: cover;
   }
 
+  .details-main-img.is-placeholder {
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 1.4rem;
+    color: var(--text-on-dark-muted);
+    background-color: rgba(21, 18, 16, 0.55);
+  }
+
   .details-thumbs {
     display: flex;
     gap: 0.6rem;
@@ -2151,6 +2176,7 @@
   .details-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.65rem;
     margin-bottom: 0.4rem;
   }
@@ -2163,7 +2189,7 @@
   .details-price {
     font-size: 1.2rem;
     font-weight: 600;
-    color: var(--accent-crimson);
+    color: var(--accent-gold-soft);
     margin-bottom: 0.85rem;
   }
 
@@ -2517,8 +2543,34 @@
   .lookbook-shared-surface .breadcrumb,
   .lookbook-shared-surface .details-description,
   .lookbook-shared-surface .details-notes,
-  .lookbook-shared-surface .product-meta-top {
+  .lookbook-shared-surface .product-meta-top,
+  .lookbook-shared-surface .selector-label {
     color: var(--text-on-dark-muted);
+  }
+
+  .lookbook-shared-surface .details-topbar .btn-outline,
+  .lookbook-shared-surface .details-actions .btn-outline {
+    color: var(--text-on-dark);
+    border-color: var(--border-gold);
+  }
+
+  .lookbook-shared-surface .quickview-composition {
+    background-color: rgba(21, 18, 16, 0.65);
+    color: var(--text-on-dark);
+  }
+
+  .lookbook-shared-surface .swatch-pill,
+  .lookbook-shared-surface .size-box-btn {
+    color: var(--text-on-dark);
+    border-color: var(--border-gold);
+    background-color: rgba(21, 18, 16, 0.45);
+  }
+
+  .lookbook-shared-surface .swatch-pill.is-active,
+  .lookbook-shared-surface .size-box-btn.is-active {
+    background-color: var(--accent-gold-soft);
+    color: var(--bg-dark);
+    border-color: var(--accent-gold-soft);
   }
 
   .lookbook-shared-surface .details-stage-wrapper {

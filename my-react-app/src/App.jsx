@@ -24,6 +24,7 @@ import WishlistDrawer from "./components/WishlistDrawer.jsx";
 import OrdersDrawer from "./components/OrdersDrawer.jsx";
 import SearchOverlay from "./components/SearchOverlay.jsx";
 import AuthModal from "./components/AuthModal.jsx";
+import ResetPasswordModal from "./components/ResetPasswordModal.jsx";
 import Footer from "./components/Footer.jsx";
 
 import { useProducts } from "./hooks/useProduct.js";
@@ -193,6 +194,12 @@ export default function App() {
 
   const [toastMessage, setToastMessage] = useState(null);
 
+  const [resetToken, setResetToken] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(window.location.search);
+    return (params.get("resetToken") || "").trim();
+  });
+
   const [pendingScroll, setPendingScroll] = useState(() => {
     if (initialState.sectionId) {
       return { id: initialState.sectionId, behavior: "auto" };
@@ -257,6 +264,36 @@ export default function App() {
 
   const triggerToast = useCallback((message) => {
     setToastMessage(message);
+  }, []);
+
+  const handleCloseResetModal = useCallback(() => {
+    setResetToken("");
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("resetToken");
+      window.history.replaceState({}, "", url.toString());
+    }
+    setAuthModal({
+      open: true,
+      mode: "login",
+      requireForOrder: false,
+      requireForAdmin: false,
+    });
+  }, []);
+
+  const handleForgotPassword = useCallback(async (email) => {
+    try {
+      await apiRequest("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error?.message || "Could not send reset link.",
+      };
+    }
   }, []);
 
   // Reconcile role from /api/auth/me using the canonical sisterhood_jwt token.
@@ -1186,8 +1223,9 @@ export default function App() {
 
         <AuthModal
           isOpen={authModal.open}
-          initialMode="login"
+          initialMode={authModal.mode}
           requireForOrder={false}
+          requireForAdmin={authModal.requireForAdmin}
           prefillName=""
           prefillPhone=""
           onClose={() =>
@@ -1199,6 +1237,13 @@ export default function App() {
             })
           }
           onSuccess={handleAuthSuccess}
+          onForgotPassword={handleForgotPassword}
+          onToast={triggerToast}
+        />
+
+        <ResetPasswordModal
+          token={resetToken}
+          onClose={handleCloseResetModal}
           onToast={triggerToast}
         />
 
@@ -1439,6 +1484,7 @@ export default function App() {
         isOpen={authModal.open}
         initialMode={authModal.mode}
         requireForOrder={authModal.requireForOrder}
+        requireForAdmin={authModal.requireForAdmin}
         prefillName={pendingCheckout?.customerName || ""}
         prefillPhone={pendingCheckout?.phone || ""}
         onClose={() => {
@@ -1451,6 +1497,13 @@ export default function App() {
           });
         }}
         onSuccess={handleAuthSuccess}
+        onForgotPassword={handleForgotPassword}
+        onToast={triggerToast}
+      />
+
+      <ResetPasswordModal
+        token={resetToken}
+        onClose={handleCloseResetModal}
         onToast={triggerToast}
       />
 

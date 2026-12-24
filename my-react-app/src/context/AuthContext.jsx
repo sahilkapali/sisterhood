@@ -48,57 +48,63 @@ export function AuthProvider({ children }) {
     refreshUser();
   }, [refreshUser]);
 
-  const login = useCallback(async (email, password) => {
-    setAuthError("");
-    try {
-      const data = await apiRequest("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
-          email: String(email || "").trim().toLowerCase(),
-          password: String(password || ""),
-        }),
-      });
+  const login = useCallback(
+    async (email, password, { rememberMe = true } = {}) => {
+      setAuthError("");
+      try {
+        const data = await apiRequest("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: String(email || "").trim().toLowerCase(),
+            password: String(password || ""),
+          }),
+        });
 
-      if (!data?.token || !data?.user) {
-        throw new Error("Invalid login response from server.");
+        if (!data?.token || !data?.user) {
+          throw new Error("Invalid login response from server.");
+        }
+
+        setAuthToken(data.token, { persist: Boolean(rememberMe) });
+        setUser(data.user);
+        return data.user;
+      } catch (err) {
+        const message = err?.message || "Login failed.";
+        setAuthError(message);
+        throw err;
       }
+    },
+    []
+  );
 
-      setAuthToken(data.token);
-      setUser(data.user);
-      return data.user;
-    } catch (err) {
-      const message = err?.message || "Login failed.";
-      setAuthError(message);
-      throw err;
-    }
-  }, []);
+  const register = useCallback(
+    async ({ name, email, password, phone = "", rememberMe = true }) => {
+      setAuthError("");
+      try {
+        const data = await apiRequest("/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name: String(name || "").trim(),
+            email: String(email || "").trim().toLowerCase(),
+            password: String(password || ""),
+            phone: String(phone || "").trim(),
+          }),
+        });
 
-  const register = useCallback(async ({ name, email, password, phone = "" }) => {
-    setAuthError("");
-    try {
-      const data = await apiRequest("/auth/register", {
-        method: "POST",
-        body: JSON.stringify({
-          name: String(name || "").trim(),
-          email: String(email || "").trim().toLowerCase(),
-          password: String(password || ""),
-          phone: String(phone || "").trim(),
-        }),
-      });
+        if (!data?.token || !data?.user) {
+          throw new Error("Invalid registration response from server.");
+        }
 
-      if (!data?.token || !data?.user) {
-        throw new Error("Invalid registration response from server.");
+        setAuthToken(data.token, { persist: Boolean(rememberMe) });
+        setUser(data.user);
+        return data.user;
+      } catch (err) {
+        const message = err?.message || "Registration failed.";
+        setAuthError(message);
+        throw err;
       }
-
-      setAuthToken(data.token);
-      setUser(data.user);
-      return data.user;
-    } catch (err) {
-      const message = err?.message || "Registration failed.";
-      setAuthError(message);
-      throw err;
-    }
-  }, []);
+    },
+    []
+  );
 
   const logout = useCallback(() => {
     setAuthToken("");

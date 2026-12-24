@@ -19,20 +19,28 @@ const TOKEN_KEY = "sisterhood_jwt";
 export function getAuthToken() {
   if (typeof window === "undefined") return "";
   try {
-    return window.localStorage.getItem(TOKEN_KEY) || "";
+    return (
+      window.localStorage.getItem(TOKEN_KEY) ||
+      window.sessionStorage.getItem(TOKEN_KEY) ||
+      ""
+    );
   } catch {
     return "";
   }
 }
 
-export function setAuthToken(token) {
+export function setAuthToken(token, { persist = true } = {}) {
   if (typeof window === "undefined") return;
 
   try {
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.sessionStorage.removeItem(TOKEN_KEY);
+
     if (token) {
-      window.localStorage.setItem(TOKEN_KEY, token);
-    } else {
-      window.localStorage.removeItem(TOKEN_KEY);
+      const targetStorage = persist
+        ? window.localStorage
+        : window.sessionStorage;
+      targetStorage.setItem(TOKEN_KEY, token);
     }
   } catch {
     // Ignore storage quota or privacy-mode write errors
@@ -74,17 +82,18 @@ export async function apiRequest(path, options = {}) {
     );
   }
 
-  const token = getAuthToken();
+  const { skipAuth = false, ...fetchOptions } = options;
+  const token = skipAuth ? "" : getAuthToken();
 
   const isFormData =
     typeof FormData !== "undefined" &&
-    options.body instanceof FormData;
+    fetchOptions.body instanceof FormData;
 
   const headers = {
-    ...(options.body !== undefined && !isFormData
+    ...(fetchOptions.body !== undefined && !isFormData
       ? { "Content-Type": "application/json" }
       : {}),
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
 
   if (token && !headers.Authorization && !headers.authorization) {
@@ -101,7 +110,7 @@ export async function apiRequest(path, options = {}) {
     response = await fetch(
       `${NORMALIZED_API_BASE}${normalizedPath}`,
       {
-        ...options,
+        ...fetchOptions,
         headers,
       }
     );
