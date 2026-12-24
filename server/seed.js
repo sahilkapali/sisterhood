@@ -11,7 +11,7 @@ const INITIAL_PRODUCTS = [
     title: "Kailash Zari & Silk Organza Gown",
     subtitle: "Patan Zari & Silk Weave",
     category: "Women",
-    priceNpr: 680,
+    priceNpr: 18500,
     description:
       "Fluid evening silhouette draped in luminous silk organza with warm metallic zari sheen inspired by Patan temple brasswork.",
     composition:
@@ -28,13 +28,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: true,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "monolith-suit",
     title: "Bhaktapur Charcoal Double-Breasted Suit",
     subtitle: "Bhaktapur Tailored Wool",
     category: "Men",
-    priceNpr: 620,
+    priceNpr: 22000,
     description:
       "Architectural peak-lapel double-breasted suit structured with clean shoulders and warm bronze-charcoal undertones.",
     composition: "Himalayan Merino & Raw Silk Blend - Kathmandu, Nepal",
@@ -50,13 +53,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "lumiere-arc-bag",
     title: "Mithila Crescent Calfskin Bag",
     subtitle: "Patan Brass Clasp Edition",
     category: "Accessories",
-    priceNpr: 410,
+    priceNpr: 8500,
     description:
       "Sculpted crescent shoulder bag anchored by a solid sand-cast brass lock crafted in Patan.",
     composition: "Full-Grain Calfskin & Hand-Cast Patan Brass Clasp",
@@ -72,13 +78,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: true,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "solstice-boot",
     title: "Mustang Faceted Calfskin Boot",
     subtitle: "High-Altitude Leather Craft",
-    category: "Heritage",
-    priceNpr: 450,
+    category: "Footwear",
+    priceNpr: 11500,
     description:
       "Knee-high structured leather boot grounded on a geometric heel built for crisp mountain evenings.",
     composition: "Supple Calfskin Upper, Leather Sole & Faceted Heel",
@@ -93,13 +102,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: true,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "nocturne-trench",
     title: "Lo Manthang Cashmere Trench Overcoat",
     subtitle: "Chyangra Cashmere Blend",
     category: "Men",
-    priceNpr: 740,
+    priceNpr: 19500,
     description:
       "Full-length belted overcoat crafted for high-altitude winds with a dense herringbone weave.",
     composition: "70% Himalayan Cashmere, 30% Fine Wool",
@@ -114,13 +126,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "celeste-midi",
     title: "Lumbini Draped Raw Silk Midi Dress",
     subtitle: "Mulberry Silk Satin",
     category: "Women",
-    priceNpr: 480,
+    priceNpr: 10500,
     description:
       "Asymmetric cowl-draped midi dress cut on the bias for quiet architectural poise.",
     composition: "100% Heavyweight Mulberry Silk Satin",
@@ -135,13 +150,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: true,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "vesper-loafer",
     title: "Durbar Brass-Bit Leather Loafer",
     subtitle: "Hand-Finished Brass Bit",
-    category: "Heritage",
-    priceNpr: 340,
+    category: "Footwear",
+    priceNpr: 8900,
     description:
       "Clean-lined dress loafer accented with an antique brushed brass ornament.",
     composition: "Box Calfskin Leather with Brushed Brass Bit",
@@ -156,13 +174,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "orbite-acc",
     title: "Patan Hammered Brass Cuff & Frame Set",
     subtitle: "Patan Metal & Acetate",
     category: "Accessories",
-    priceNpr: 260,
+    priceNpr: 4200,
     description:
       "Sculpted open cuff bracelet paired with warm champagne-tinted architectural eyewear.",
     composition: "Hand-Forged Brass Cuff & Acetate Frames",
@@ -176,13 +197,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "atelier-tux",
     title: "Singha Darbar Shawl-Lapel Tuxedo",
     subtitle: "Kathmandu Evening Cut",
     category: "Men",
-    priceNpr: 790,
+    priceNpr: 24500,
     description:
       "Refined evening tuxedo tailored with clean lines and silk-faced shawl lapels.",
     composition: "Barathea Wool with Silk Satin Shawl Lapels",
@@ -197,13 +221,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "glacier-parka",
     title: "Khumbu Shearling & Felted Wool Coat",
     subtitle: "Felted Himalayan Wool",
     category: "Women",
-    priceNpr: 820,
+    priceNpr: 16500,
     description:
       "High-altitude winter coat pairing dense felted wool with warm shearling trim.",
     composition: "Felted Wool, Shearling Collar & Brass Clasps",
@@ -217,13 +244,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: true,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "kinetix-tote",
     title: "Thamel Pebbled Leather Atelier Tote",
     subtitle: "Dhaka-Lined Leather Tote",
     category: "Accessories",
-    priceNpr: 440,
+    priceNpr: 9200,
     description:
       "Structured vertical tote lined with subtle Dhaka weave and reinforced brass rivets.",
     composition: "Pebbled Full-Grain Leather with Dhaka Weave Pocket",
@@ -238,13 +268,16 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: true,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
   {
     slug: "lumiere-mule",
     title: "Indra Chowk Silk Satin Evening Mule",
     subtitle: "Loomed Silk Evening Heel",
-    category: "Heritage",
-    priceNpr: 330,
+    category: "Footwear",
+    priceNpr: 6800,
     description:
       "Cross-draped silk evening mule balanced on a slender sculptural heel.",
     composition: "Draped Silk Satin Upper with Leather Insole",
@@ -259,6 +292,9 @@ const INITIAL_PRODUCTS = [
     ],
     isNewArrival: false,
     isBestSeller: false,
+    inStock: true,
+    isActive: true,
+    archived: false,
   },
 ];
 
@@ -268,12 +304,12 @@ async function seed() {
   for (const item of INITIAL_PRODUCTS) {
     await Product.findOneAndUpdate(
       { slug: item.slug },
-      { $set: item },
+      { $setOnInsert: item },
       { upsert: true, returnDocument: "after", runValidators: true }
     );
   }
 
-  console.log(`Seeded/updated ${INITIAL_PRODUCTS.length} products.`);
+  console.log(`Seeded ${INITIAL_PRODUCTS.length} products (insert-only).`);
   await mongoose.connection.close();
 }
 

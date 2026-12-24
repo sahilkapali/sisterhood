@@ -5,14 +5,28 @@ import ProductCard from "./ProductCard.jsx";
 
 export const FILTER_OPTIONS = [
   "All",
-  "Men",
   "Women",
-  "Clothing",
+  "Men",
   "Accessories",
   "Footwear",
   "New Arrivals",
-  "Best Sellers",
+  "Signature",
 ];
+
+function getProductKey(product, idx = 0) {
+  return (
+    product?.id ??
+    product?.slug ??
+    product?.productId ??
+    product?._id ??
+    `prod-${idx}`
+  );
+}
+
+function getPriceNpr(product) {
+  const num = Number(product?.priceNpr ?? product?.price ?? 0);
+  return Number.isFinite(num) ? num : 0;
+}
 
 export default function ProductGrid({
   products = [],
@@ -41,30 +55,43 @@ export default function ProductGrid({
   };
 
   const filteredProducts = useMemo(() => {
-    let list = Array.isArray(products) ? [...products] : [];
+    const active = (Array.isArray(products) ? products : []).filter(
+      (item) => item && item.isActive !== false && item.archived !== true
+    );
 
-    if (currentFilter && currentFilter !== "All") {
-      list = list.filter((item) => {
-        if (currentFilter === "Men") return item.gender === "Men";
-        if (currentFilter === "Women") return item.gender === "Women";
-        if (currentFilter === "Clothing") return item.category === "Clothing";
-        if (currentFilter === "Accessories")
-          return item.category === "Accessories";
-        if (currentFilter === "Footwear") return item.category === "Footwear";
-        if (currentFilter === "New Arrivals") return Boolean(item.isNew);
-        if (currentFilter === "Best Sellers")
+    const normalizedFilter = String(currentFilter || "All").trim().toLowerCase();
+
+    let list = active;
+    if (normalizedFilter && normalizedFilter !== "all") {
+      list = active.filter((item) => {
+        if (normalizedFilter === "new arrivals") {
+          return Boolean(item.isNewArrival || item.isNew);
+        }
+        if (normalizedFilter === "signature" || normalizedFilter === "best sellers") {
           return Boolean(item.isBestSeller);
-        return true;
+        }
+        const targetCategory =
+          normalizedFilter === "clothing"
+            ? "women"
+            : normalizedFilter === "heritage"
+              ? "footwear"
+              : normalizedFilter;
+        return (
+          String(item.category || "").trim().toLowerCase() === targetCategory
+        );
       });
     }
 
+    const sorted = [...list];
     if (sortBy === "price-asc") {
-      list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
+      sorted.sort((a, b) => getPriceNpr(a) - getPriceNpr(b));
     } else if (sortBy === "price-desc") {
-      list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      sorted.sort((a, b) => getPriceNpr(b) - getPriceNpr(a));
     }
 
-    return limit ? list.slice(0, limit) : list;
+    return typeof limit === "number" && limit > 0
+      ? sorted.slice(0, limit)
+      : sorted;
   }, [products, currentFilter, sortBy, limit]);
 
   return (
@@ -77,7 +104,8 @@ export default function ProductGrid({
             aria-label="Filter catalog"
           >
             {FILTER_OPTIONS.map((option) => {
-              const isSelected = currentFilter === option;
+              const isSelected =
+                String(currentFilter).toLowerCase() === option.toLowerCase();
               return (
                 <button
                   key={option}
@@ -137,21 +165,24 @@ export default function ProductGrid({
           layout={!prefersReducedMotion}
           className="products-grid-4"
         >
-          {filteredProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onOpenProduct={onOpenProduct}
-              onQuickView={onQuickView}
-              onAddToBag={onAddToBag}
-              onToggleWishlist={onToggleWishlist}
-              isWishlisted={
-                typeof isWishlisted === "function"
-                  ? Boolean(isWishlisted(product.id))
-                  : false
-              }
-            />
-          ))}
+          {filteredProducts.map((product, idx) => {
+            const productKey = getProductKey(product, idx);
+            return (
+              <ProductCard
+                key={productKey}
+                product={product}
+                onOpenProduct={onOpenProduct}
+                onQuickView={onQuickView}
+                onAddToBag={onAddToBag}
+                onToggleWishlist={onToggleWishlist}
+                isWishlisted={
+                  typeof isWishlisted === "function"
+                    ? Boolean(isWishlisted(productKey))
+                    : Boolean(isWishlisted)
+                }
+              />
+            );
+          })}
         </motion.div>
       )}
     </div>

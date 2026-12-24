@@ -115,7 +115,7 @@ export default function AuthModal({
     setError("");
 
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
     const trimmedPhone = phone.trim();
 
     if (mode === "register" && !trimmedName) {
@@ -123,13 +123,18 @@ export default function AuthModal({
       return;
     }
 
-    if (!trimmedEmail || !password.trim()) {
+    if (!trimmedEmail || !password) {
       setError("Please enter your email and password.");
       return;
     }
 
     if (!isValidEmail(trimmedEmail)) {
       setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (mode === "register" && password.length < 6) {
+      setError("Password must be at least 6 characters.");
       return;
     }
 
@@ -360,6 +365,7 @@ export default function AuthModal({
                 <>
                   <input
                     type="text"
+                    autoComplete="name"
                     aria-label="Full Name"
                     placeholder="Full Name"
                     value={name}
@@ -368,6 +374,7 @@ export default function AuthModal({
                   />
                   <input
                     type="tel"
+                    autoComplete="tel"
                     aria-label="Mobile Number"
                     placeholder="Mobile Number (+977 / 98XXXXXXXX)"
                     value={phone}
@@ -379,6 +386,7 @@ export default function AuthModal({
 
               <input
                 type="email"
+                autoComplete="email"
                 aria-label="Email Address"
                 placeholder="Email Address"
                 value={email}
@@ -388,8 +396,13 @@ export default function AuthModal({
 
               <input
                 type="password"
+                autoComplete={
+                  mode === "register" ? "new-password" : "current-password"
+                }
                 aria-label="Password"
-                placeholder="Password"
+                placeholder={
+                  mode === "register" ? "Password (min 6 characters)" : "Password"
+                }
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 style={inputStyle}

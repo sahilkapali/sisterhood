@@ -1,32 +1,52 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { apiRequest, getAuthToken, setAuthToken } from "../utils/api";
 
 export function useAuth() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(getAuthToken()));
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshMe = useCallback(async () => {
     if (!getAuthToken()) {
-      setUser(null);
-      setError("");
-      setLoading(false);
+      if (mountedRef.current) {
+        setUser(null);
+        setError("");
+        setLoading(false);
+      }
       return null;
     }
 
-    setLoading(true);
+    if (mountedRef.current) {
+      setLoading(true);
+    }
+
     try {
       const data = await apiRequest("/auth/me");
-      setUser(data.user || null);
-      setError("");
-      return data.user || null;
+      const nextUser = data?.user ?? null;
+      if (mountedRef.current) {
+        setUser(nextUser);
+        setError("");
+      }
+      return nextUser;
     } catch {
       setAuthToken("");
-      setUser(null);
-      setError("");
+      if (mountedRef.current) {
+        setUser(null);
+        setError("");
+      }
       return null;
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -35,47 +55,75 @@ export function useAuth() {
   }, [refreshMe]);
 
   const register = useCallback(async ({ name, email, password, phone }) => {
-    setError("");
+    if (mountedRef.current) {
+      setError("");
+    }
     try {
-      const payload = { name, email, password };
-      if (phone?.trim()) {
+      const payload = {
+        name: String(name || "").trim(),
+        email: String(email || "").trim().toLowerCase(),
+        password,
+      };
+      if (typeof phone === "string" && phone.trim()) {
         payload.phone = phone.trim();
       }
       const data = await apiRequest("/auth/register", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      setAuthToken(data.token);
-      setUser(data.user);
-      return data.user;
+      if (data?.token) {
+        setAuthToken(data.token);
+      }
+      const nextUser = data?.user ?? null;
+      if (mountedRef.current) {
+        setUser(nextUser);
+      }
+      return nextUser;
     } catch (err) {
       const msg = err?.message || "Registration failed";
-      setError(msg);
+      if (mountedRef.current) {
+        setError(msg);
+      }
       throw err;
     }
   }, []);
 
   const login = useCallback(async ({ email, password }) => {
-    setError("");
+    if (mountedRef.current) {
+      setError("");
+    }
     try {
+      const payload = {
+        email: String(email || "").trim().toLowerCase(),
+        password,
+      };
       const data = await apiRequest("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
-      setAuthToken(data.token);
-      setUser(data.user);
-      return data.user;
+      if (data?.token) {
+        setAuthToken(data.token);
+      }
+      const nextUser = data?.user ?? null;
+      if (mountedRef.current) {
+        setUser(nextUser);
+      }
+      return nextUser;
     } catch (err) {
       const msg = err?.message || "Login failed";
-      setError(msg);
+      if (mountedRef.current) {
+        setError(msg);
+      }
       throw err;
     }
   }, []);
 
   const logout = useCallback(() => {
     setAuthToken("");
-    setUser(null);
-    setError("");
+    if (mountedRef.current) {
+      setUser(null);
+      setError("");
+    }
   }, []);
 
   return {

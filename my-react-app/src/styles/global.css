@@ -2444,9 +2444,34 @@
       scroll-behavior: auto;
     }
 
-    *,
-    *::before,
-    *::after {
+    .ml-fade-up,
+    .ml-fade-in,
+    .product-card-3d,
+    .drawer-backdrop,
+    .modal-backdrop,
+    .search-overlay-backdrop,
+    .mobile-nav-backdrop,
+    .side-drawer,
+    .quickview-modal,
+    .mobile-nav-panel,
+    .maison-toast,
+    .site-header,
+    .navbar-inner,
+    .brand-title,
+    .brand-sub,
+    .nav-link-btn,
+    .nav-link-btn::after,
+    .nav-auth-btn,
+    .nav-auth-icon-wrap,
+    .icon-nav-btn,
+    .nav-bag-btn,
+    .mobile-menu-trigger,
+    .circle-nav-btn,
+    .lookbook-360-card,
+    .lookbook-360-center-model,
+    .filter-chip,
+    .product-hover-bar,
+    .back-to-top-btn {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;

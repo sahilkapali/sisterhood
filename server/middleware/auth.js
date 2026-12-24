@@ -18,7 +18,7 @@ export async function protect(req, res, next) {
   }
 
   try {
-    const payload = jwt.verify(token, secret);
+    const payload = jwt.verify(token, secret, { algorithms: ["HS256"] });
     if (!payload?.sub) {
       return res.status(401).json({ message: "Invalid token payload" });
     }
@@ -26,6 +26,10 @@ export async function protect(req, res, next) {
     const user = await User.findById(payload.sub).select("-passwordHash");
     if (!user) {
       return res.status(401).json({ message: "User no longer exists" });
+    }
+
+    if (user.isActive === false || user.disabled === true) {
+      return res.status(403).json({ message: "Account is disabled" });
     }
 
     req.user = user;

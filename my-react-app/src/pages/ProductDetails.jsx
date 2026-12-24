@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import { formatNpr } from "../utils/formatPrice.js";
 import {
+  extractGallery,
   extractShades,
+  extractSizes,
   resolveInitialSize,
 } from "../utils/productFitAndMedia.js";
 import LookbookMotionBackdrop from "../components/LookbookMotionBackdrop.jsx";
@@ -19,6 +21,7 @@ import LookbookMotionBackdrop from "../components/LookbookMotionBackdrop.jsx";
 export default function ProductDetails({
   product,
   products = [],
+  relatedProducts: relatedProductsProp,
   onBack,
   onOpenProduct,
   onAddToBag,
@@ -27,23 +30,9 @@ export default function ProductDetails({
 }) {
   const prefersReducedMotion = useReducedMotion();
 
-  const galleryImages = useMemo(() => {
-    if (!product) return [];
-    const list = [
-      product.image,
-      ...(Array.isArray(product.images) ? product.images : []),
-    ].filter(Boolean);
-    return Array.from(new Set(list));
-  }, [product]);
-
+  const galleryImages = useMemo(() => extractGallery(product), [product]);
   const shades = useMemo(() => extractShades(product), [product]);
-  const sizes = useMemo(() => {
-    if (!product) return ["S", "M", "L"];
-    if (Array.isArray(product.sizes) && product.sizes.length > 0) {
-      return product.sizes;
-    }
-    return ["S", "M", "L"];
-  }, [product]);
+  const sizes = useMemo(() => extractSizes(product), [product]);
 
   const [selectedImage, setSelectedImage] = useState("");
   const [selectedShade, setSelectedShade] = useState("");
@@ -52,19 +41,32 @@ export default function ProductDetails({
   useEffect(() => {
     if (!product) return;
     setSelectedImage(galleryImages[0] || product.image || "");
-    setSelectedShade(shades[0]?.name || product.color || "Noir");
+    setSelectedShade(shades[0]?.name || "");
     setSelectedSize(resolveInitialSize(product));
-    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? "auto" : "smooth" });
+    window.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
   }, [product, galleryImages, shades, prefersReducedMotion]);
 
   const relatedProducts = useMemo(() => {
+    if (Array.isArray(relatedProductsProp) && relatedProductsProp.length > 0) {
+      return relatedProductsProp.slice(0, 4);
+    }
     if (!product || !Array.isArray(products)) return [];
+    const currentKey = String(product.id || product.slug || product.productId);
     const sameCategory = products.filter(
-      (item) => item.id !== product.id && item.category === product.category
+      (item) =>
+        String(item.id || item.slug || item.productId) !== currentKey &&
+        item.category === product.category
     );
-    const fallback = products.filter((item) => item.id !== product.id);
+    const fallback = products.filter(
+      (item) =>
+        String(item.id || item.slug || item.productId) !== currentKey &&
+        !sameCategory.includes(item)
+    );
     return [...sameCategory, ...fallback].slice(0, 4);
-  }, [product, products]);
+  }, [product, products, relatedProductsProp]);
 
   if (!product) {
     return (
@@ -76,7 +78,10 @@ export default function ProductDetails({
         <div className="container" style={{ position: "relative", zIndex: 1 }}>
           <div className="empty-catalog-state">
             <h3>Creation Not Found</h3>
-            <p>Return to the Sisterhood Atelier archive to browse available pieces.</p>
+            <p>
+              Return to the Sisterhood Atelier archive to browse available
+              pieces.
+            </p>
             <button
               type="button"
               className="btn-primary-gold"
@@ -91,8 +96,23 @@ export default function ProductDetails({
     );
   }
 
+  const productKey = String(
+    product.id || product.slug || product.productId || product._id || ""
+  );
+  const displayTitle = product.title || product.name || "Untitled Piece";
+  const displayPrice = product.priceNpr ?? product.price ?? 0;
+
   const wishlisted =
-    typeof isWishlisted === "function" ? Boolean(isWishlisted(product.id)) : false;
+    typeof isWishlisted === "function"
+      ? Boolean(isWishlisted(productKey))
+      : Boolean(isWishlisted);
+
+  const selectedShadeObj =
+    shades.find((s) => s.name === selectedShade) || shades[0] || null;
+  const variantOutOfStock =
+    typeof selectedShadeObj?.stock === "number" && selectedShadeObj.stock <= 0;
+  const isOutOfStock = product.inStock === false || variantOutOfStock;
+
   const activeImage = selectedImage || product.image || galleryImages[0] || "";
   const compositionText =
     product.composition ||
@@ -101,8 +121,10 @@ export default function ProductDetails({
     "Hand-loomed Nepali silk & Himalayan wool blend";
 
   const handleAdd = () => {
+    if (isOutOfStock) return;
     onAddToBag?.(product, {
       size: selectedSize,
+      colorName: selectedShade,
       shade: selectedShade,
       color: selectedShade,
       image: activeImage,
@@ -138,7 +160,7 @@ export default function ProductDetails({
                 <span aria-hidden="true">/</span>
               </>
             )}
-            <span>{product.name}</span>
+            <span>{displayTitle}</span>
           </nav>
         </div>
 
@@ -151,7 +173,7 @@ export default function ProductDetails({
           <div className="details-stage-wrapper">
             <img
               src={activeImage}
-              alt={product.name}
+              alt={displayTitle}
               className="details-main-img"
             />
 
@@ -163,12 +185,17 @@ export default function ProductDetails({
                     <button
                       key={`${imgSrc}-${idx}`}
                       type="button"
-                      aria-label={`View angle ${idx + 1} of ${product.name}`}
+                      aria-label={`View angle ${idx + 1} of ${displayTitle}`}
                       aria-pressed={isThumbActive}
-                      className={`details-thumb-btn ${isThumbActive ? "active" : ""}`}
+                      className={`details-thumb-btn ${
+                        isThumbActive ? "active" : ""
+                      }`}
                       onClick={() => setSelectedImage(imgSrc)}
                     >
-                      <img src={imgSrc} alt={`${product.name} view ${idx + 1}`} />
+                      <img
+                        src={imgSrc}
+                        alt={`${displayTitle} view ${idx + 1}`}
+                      />
                     </button>
                   );
                 })}
@@ -180,18 +207,23 @@ export default function ProductDetails({
             <div className="details-meta">
               <span className="eyebrow-gold">
                 <Sparkles size={13} aria-hidden="true" />
-                {[product.gender, product.category, product.collection]
+                {[product.category, product.collection]
                   .filter(Boolean)
                   .join(" • ")}
               </span>
-              {product.isNew && <span className="badge-pill badge-new">New</span>}
+              {(product.isNew || product.isNewArrival) && (
+                <span className="badge-pill badge-new">New</span>
+              )}
               {product.isBestSeller && (
                 <span className="badge-pill badge-bestseller">Signature</span>
               )}
+              {isOutOfStock && (
+                <span className="badge-pill badge-soldout">Out of Stock</span>
+              )}
             </div>
 
-            <h1 id="product-details-heading">{product.name}</h1>
-            <p className="details-price">{formatNpr(product.price)}</p>
+            <h1 id="product-details-heading">{displayTitle}</h1>
+            <p className="details-price">{formatNpr(displayPrice)}</p>
 
             {product.description && (
               <p className="details-description">{product.description}</p>
@@ -205,15 +237,27 @@ export default function ProductDetails({
               <div className="selector-group">
                 <span className="selector-label">
                   Shade: <strong>{selectedShade}</strong>
+                  {typeof selectedShadeObj?.stock === "number" && (
+                    <span className="ml-body-text">
+                      {" "}
+                      ({selectedShadeObj.stock > 0
+                        ? `${selectedShadeObj.stock} in stock`
+                        : "Out of stock"})
+                    </span>
+                  )}
                 </span>
-                <div className="swatch-row" role="group" aria-label="Select shade">
+                <div
+                  className="swatch-row"
+                  role="group"
+                  aria-label="Select shade"
+                >
                   {shades.map((shade) => {
-                    const shadeName = shade.name || shade;
-                    const shadeHex = shade.hex || "#211c19";
+                    const shadeName = shade.name || "";
+                    const shadeHex = shade.swatch || "#211c19";
                     const isActive = selectedShade === shadeName;
                     return (
                       <button
-                        key={shadeName}
+                        key={shade.id || shadeName}
                         type="button"
                         aria-pressed={isActive}
                         className={`swatch-pill ${isActive ? "is-active" : ""}`}
@@ -260,10 +304,13 @@ export default function ProductDetails({
               <button
                 type="button"
                 className="btn-primary-gold"
+                disabled={isOutOfStock}
                 onClick={handleAdd}
               >
                 <ShoppingBag size={16} aria-hidden="true" />
-                <span>ADD TO ATELIER BAG</span>
+                <span>
+                  {isOutOfStock ? "OUT OF STOCK" : "ADD TO ATELIER BAG"}
+                </span>
               </button>
 
               <button
@@ -277,7 +324,9 @@ export default function ProductDetails({
                   aria-hidden="true"
                   fill={wishlisted ? "currentColor" : "none"}
                 />
-                <span>{wishlisted ? "SAVED IN WISHLIST" : "SAVE TO WISHLIST"}</span>
+                <span>
+                  {wishlisted ? "SAVED IN WISHLIST" : "SAVE TO WISHLIST"}
+                </span>
               </button>
             </div>
 
@@ -311,25 +360,31 @@ export default function ProductDetails({
           <div className="related-section">
             <h2>Companion Atelier Pieces</h2>
             <div className="related-grid">
-              {relatedProducts.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="related-card"
-                  onClick={() => onOpenProduct?.(item)}
-                >
-                  <img
-                    src={item.image || item.images?.[0]}
-                    alt={item.name}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <div>
-                    <span>{item.name}</span>
-                    <span className="product-price">{formatNpr(item.price)}</span>
-                  </div>
-                </button>
-              ))}
+              {relatedProducts.map((item) => {
+                const itemKey = item.id || item.slug || item.productId;
+                const itemTitle = item.title || item.name || "Untitled Piece";
+                return (
+                  <button
+                    key={itemKey}
+                    type="button"
+                    className="related-card"
+                    onClick={() => onOpenProduct?.(item)}
+                  >
+                    <img
+                      src={item.image || item.images?.[0]}
+                      alt={itemTitle}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div>
+                      <span>{itemTitle}</span>
+                      <span className="product-price">
+                        {formatNpr(item.priceNpr ?? item.price ?? 0)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

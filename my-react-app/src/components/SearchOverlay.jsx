@@ -77,19 +77,40 @@ export default function SearchOverlay({
     };
   }, [isOpen, onClose, query]);
 
+  const activeProducts = useMemo(
+    () =>
+      (Array.isArray(products) ? products : []).filter(
+        (item) => item && item.isActive !== false && item.archived !== true
+      ),
+    [products]
+  );
+
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return products.slice(0, 6);
-    return products.filter(
-      (p) =>
-        (p.name || "").toLowerCase().includes(q) ||
-        (p.category || "").toLowerCase().includes(q) ||
-        (p.gender || "").toLowerCase().includes(q) ||
-        (p.collection || "").toLowerCase().includes(q) ||
-        (p.description || "").toLowerCase().includes(q) ||
-        (p.fabric || p.material || "").toLowerCase().includes(q)
-    );
-  }, [products, query]);
+    if (!q) return activeProducts.slice(0, 6);
+    return activeProducts.filter((p) => {
+      const haystack = [
+        p.title,
+        p.name,
+        p.subtitle,
+        p.slug,
+        p.category,
+        p.collection,
+        p.description,
+        p.composition,
+        p.fabric,
+        p.material,
+        ...(Array.isArray(p.variants)
+          ? p.variants.map((v) => v?.colorName)
+          : []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      return haystack.includes(q);
+    });
+  }, [activeProducts, query]);
 
   return (
     <AnimatePresence>
@@ -214,22 +235,34 @@ export default function SearchOverlay({
                 ) : (
                   <div className="search-results-grid">
                     {matches.map((item) => {
-                      const metaLabel = [item.gender, item.category]
+                      const itemKey = String(
+                        item.id || item.slug || item.productId || item._id || ""
+                      );
+                      const displayTitle =
+                        item.title || item.name || "Untitled Piece";
+                      const displayPrice = item.priceNpr ?? item.price ?? 0;
+                      const primaryImage =
+                        item.image ||
+                        (Array.isArray(item.images) ? item.images[0] : "") ||
+                        "";
+                      const metaLabel = [
+                        item.category,
+                        item.inStock === false ? "Out of Stock" : null,
+                      ]
                         .filter(Boolean)
                         .join(" • ");
-                      const primaryImage = item.image || item.images?.[0] || "";
 
                       return (
-                        <div key={item.id} className="search-result-card">
+                        <div key={itemKey} className="search-result-card">
                           <button
                             type="button"
                             className="search-result-img-wrap"
                             onClick={() => onSelectProduct?.(item)}
-                            aria-label={`View ${item.name}`}
+                            aria-label={`View ${displayTitle}`}
                           >
                             <img
                               src={primaryImage}
-                              alt={item.name}
+                              alt={displayTitle}
                               width={68}
                               height={86}
                               loading="lazy"
@@ -245,24 +278,35 @@ export default function SearchOverlay({
                                 type="button"
                                 onClick={() => onSelectProduct?.(item)}
                               >
-                                {item.name}
+                                {displayTitle}
                               </button>
                             </h4>
                             <div className="result-bottom">
                               <span className="result-price">
-                                {formatNpr(item.price)}
+                                {formatNpr(displayPrice)}
                               </span>
                               <div className="result-btns">
                                 <button
                                   type="button"
                                   className="mini-icon-action"
-                                  aria-label={`Add ${item.name} to bag`}
-                                  title="Add to Bag"
+                                  disabled={item.inStock === false}
+                                  aria-label={
+                                    item.inStock === false
+                                      ? `${displayTitle} is out of stock`
+                                      : `Add ${displayTitle} to bag`
+                                  }
+                                  title={
+                                    item.inStock === false
+                                      ? "Out of Stock"
+                                      : "Add to Bag"
+                                  }
                                   onClick={() => {
+                                    if (item.inStock === false) return;
                                     const initialShade =
                                       extractShades(item)[0]?.name;
                                     onAddToBag?.(item, {
                                       size: resolveInitialSize(item),
+                                      colorName: initialShade || undefined,
                                       shade: initialShade || undefined,
                                       image: primaryImage,
                                       quantity: 1,
@@ -274,7 +318,7 @@ export default function SearchOverlay({
                                 <button
                                   type="button"
                                   className="mini-icon-action"
-                                  aria-label={`Open details for ${item.name}`}
+                                  aria-label={`Open details for ${displayTitle}`}
                                   title="Open Details"
                                   onClick={() => onSelectProduct?.(item)}
                                 >

@@ -19,25 +19,51 @@ const ALLOWED_NEXT_STATUSES = {
   cancelled: ["cancelled"],
 };
 
+function getProductKey(product, idx = 0) {
+  return product?._id ?? product?.id ?? product?.slug ?? `prod-${idx}`;
+}
+
+function getOrderKey(order, idx = 0) {
+  return order?._id ?? order?.id ?? order?.orderNumber ?? `ord-${idx}`;
+}
+
+function getProductTitle(product) {
+  return product?.title || product?.name || "Untitled Piece";
+}
+
+function getProductPriceNpr(product) {
+  const num = Number(product?.priceNpr ?? product?.price ?? 0);
+  return Number.isFinite(num) ? Math.max(0, num) : 0;
+}
+
 function normalizeVariants(product) {
+  const basePrice = getProductPriceNpr(product);
+  const baseImage =
+    product?.image ||
+    (Array.isArray(product?.images) ? product.images[0] : "") ||
+    "";
+
   if (Array.isArray(product?.variants) && product.variants.length > 0) {
     return product.variants.map((v, idx) => ({
       sku: v.sku || `VAR-${idx + 1}`,
       size: v.size || "Standard",
-      color: v.color || "Default",
-      priceNpr: Number(v.priceNpr ?? product.priceNpr ?? 0),
-      stock: Number(v.stock ?? 0),
-      image: v.image || product.image || "",
+      colorName: v.colorName || v.color || "Default",
+      color: v.color || v.colorName || "Default",
+      priceNpr: Math.max(0, Number(v.priceNpr ?? basePrice)),
+      stock: Math.max(0, Number(v.stock ?? 0)),
+      image: v.image || baseImage,
     }));
   }
+
   return [
     {
       sku: "DEFAULT",
       size: "Standard",
+      colorName: "Default",
       color: "Default",
-      priceNpr: Number(product?.priceNpr ?? 0),
-      stock: Number(product?.stock ?? 0),
-      image: product?.image || "",
+      priceNpr: basePrice,
+      stock: Math.max(0, Number(product?.stock ?? 0)),
+      image: baseImage,
     },
   ];
 }
@@ -58,7 +84,7 @@ function formatErrorHint(rawError) {
   if (!rawError) return "";
   const text = String(rawError);
   if (/\b409\b|invalid transition|conflict/i.test(text)) {
-    return `${text} — Hint (409): Check allowed fulfillment transitions (e.g., placed → confirmed → dispatched → delivered, or cancel before dispatch).`;
+    return `${text} — Hint (409): Check allowed fulfillment transitions (e.g., placed -> confirmed -> dispatched -> delivered, or cancel before dispatch).`;
   }
   if (/\b429\b|rate limit/i.test(text)) {
     return `${text} — Hint (429): Too many requests; wait briefly before retrying.`;
@@ -71,7 +97,7 @@ function formatErrorHint(rawError) {
 
 export default function AdminConsole({
   user,
-  adminSection,
+  adminSection = "orders",
   setAdminSection,
   adminOrders = [],
   adminProducts = [],
@@ -93,8 +119,8 @@ export default function AdminConsole({
   const [savingId, setSavingId] = useState(null);
 
   const [newProduct, setNewProduct] = useState({
-    name: "",
-    category: "",
+    title: "",
+    category: "Women",
     priceNpr: "",
     stock: "",
     image: "",
@@ -156,20 +182,24 @@ export default function AdminConsole({
       if (stockFilter === "out" && stock > 0) return false;
       if (stockFilter === "archived" && !isArchived) return false;
       if (!q) return true;
+      const title = getProductTitle(p).toLowerCase();
       return (
-        String(p.name || "").toLowerCase().includes(q) ||
-        String(p.category || "").toLowerCase().includes(q)
+        title.includes(q) ||
+        String(p.category || "").toLowerCase().includes(q) ||
+        String(p.slug || "").toLowerCase().includes(q)
       );
     });
   }, [adminProducts, stockFilter, searchQuery]);
 
-  function getDraftVariants(product) {
-    return variantDrafts[product._id] ?? normalizeVariants(product);
+  function getDraftVariants(product, idx = 0) {
+    const key = getProductKey(product, idx);
+    return variantDrafts[key] ?? normalizeVariants(product);
   }
 
-  function updateVariantField(product, index, field, value) {
-    const current = getDraftVariants(product).map((v, i) =>
-      i === index
+  function updateVariantField(product, idx, field, value) {
+    const key = getProductKey(product, idx);
+    const current = getDraftVariants(product, idx).map((v, i) =>
+      i === idx
         ? {
             ...v,
             [field]:
@@ -179,21 +209,25 @@ export default function AdminConsole({
           }
         : v
     );
-    setVariantDrafts((prev) => ({ ...prev, [product._id]: current }));
+    setVariantDrafts((prev) => ({ ...prev, [key]: current }));
   }
 
-  async function handleSaveVariants(product) {
-    const variants = getDraftVariants(product);
-    const primaryPrice = Number(variants[0]?.priceNpr ?? product.priceNpr ?? 0);
+  async function handleSaveVariants(product, idx = 0) {
+    const key = getProductKey(product, idx);
+    const variants = getDraftVariants(product, idx);
+    const primaryPrice = Number(
+      variants[0]?.priceNpr ?? getProductPriceNpr(product)
+    );
     const totalStock = variants.reduce(
       (sum, v) => sum + Math.max(0, Number(v.stock || 0)),
       0
     );
-    setSavingId(product._id);
+    setSavingId(key);
     try {
-      await onUpdateProduct(product._id, {
+      await onUpdateProduct?.(key, {
         priceNpr: primaryPrice,
         stock: totalStock,
+        inStock: totalStock > 0,
         variants,
       });
     } finally {
@@ -201,12 +235,15 @@ export default function AdminConsole({
     }
   }
 
-  async function handleToggleArchive(product) {
-    const currentlyActive = !(product.isActive === false || product.archived === true);
+  async function handleToggleArchive(product, idx = 0) {
+    const key = getProductKey(product, idx);
+    const currentlyActive = !(
+      product.isActive === false || product.archived === true
+    );
     const nextActive = !currentlyActive;
-    setSavingId(`archive-${product._id}`);
+    setSavingId(`archive-${key}`);
     try {
-      await onUpdateProduct(product._id, {
+      await onUpdateProduct?.(key, {
         isActive: nextActive,
         archived: !nextActive,
       });
@@ -215,10 +252,11 @@ export default function AdminConsole({
     }
   }
 
-  async function handleStatusChange(orderId, nextStatus) {
-    setSavingId(orderId);
+  async function handleStatusChange(order, idx, nextStatus) {
+    const key = getOrderKey(order, idx);
+    setSavingId(key);
     try {
-      await onUpdateOrderStatus(orderId, nextStatus);
+      await onUpdateOrderStatus?.(key, nextStatus);
     } finally {
       setSavingId(null);
     }
@@ -240,7 +278,12 @@ export default function AdminConsole({
     ];
     const rows = filteredOrders.map((o) => {
       const itemsSummary = Array.isArray(o.items)
-        ? o.items.map((i) => `${i.name} x${i.quantity} (${i.priceNpr})`).join("; ")
+        ? o.items
+            .map(
+              (i) =>
+                `${i.title || i.name} x${i.quantity} (${i.priceNpr ?? i.price ?? 0})`
+            )
+            .join("; ")
         : "";
       return [
         o.orderNumber,
@@ -274,30 +317,45 @@ export default function AdminConsole({
 
   async function handleCreateSubmit(e) {
     e.preventDefault();
-    if (!newProduct.name.trim() || !newProduct.priceNpr) return;
-    const priceNpr = Number(newProduct.priceNpr);
-    const stock = Number(newProduct.stock || 0);
+    if (!newProduct.title.trim() || newProduct.priceNpr === "") return;
+    const priceNpr = Math.max(0, Number(newProduct.priceNpr));
+    const stock = Math.max(0, Number(newProduct.stock || 0));
+    const image = newProduct.image.trim();
+    const title = newProduct.title.trim();
+    const category = newProduct.category.trim() || "Women";
+
     setSavingId("create-product");
     try {
-      await onCreateProduct({
-        name: newProduct.name.trim(),
-        category: newProduct.category.trim() || "General",
+      await onCreateProduct?.({
+        title,
+        name: title,
+        category,
         priceNpr,
         stock,
+        inStock: stock > 0,
         isActive: true,
-        image: newProduct.image.trim(),
+        archived: false,
+        image,
+        images: image ? [image] : [],
         variants: [
           {
             sku: "STD-1",
             size: "Standard",
+            colorName: "Default",
             color: "Default",
             priceNpr,
             stock,
-            image: newProduct.image.trim(),
+            image,
           },
         ],
       });
-      setNewProduct({ name: "", category: "", priceNpr: "", stock: "", image: "" });
+      setNewProduct({
+        title: "",
+        category: "Women",
+        priceNpr: "",
+        stock: "",
+        image: "",
+      });
     } finally {
       setSavingId(null);
     }
@@ -315,7 +373,7 @@ export default function AdminConsole({
             type="button"
             className={adminSection === "orders" ? "is-active" : ""}
             onClick={() => {
-              setAdminSection("orders");
+              setAdminSection?.("orders");
               setSearchQuery("");
             }}
           >
@@ -325,7 +383,7 @@ export default function AdminConsole({
             type="button"
             className={adminSection === "products" ? "is-active" : ""}
             onClick={() => {
-              setAdminSection("products");
+              setAdminSection?.("products");
               setSearchQuery("");
             }}
           >
@@ -366,7 +424,7 @@ export default function AdminConsole({
             <strong>NPR {kpis.revenueNpr.toLocaleString("en-NP")}</strong>
           </div>
           <div>
-            <small>Low Stock (&le; {LOW_STOCK_THRESHOLD})</small>
+            <small>Low Stock (less than or equal to {LOW_STOCK_THRESHOLD})</small>
             <strong>{kpis.lowStockCount}</strong>
           </div>
           <div>
@@ -411,7 +469,9 @@ export default function AdminConsole({
                   <button
                     key={status}
                     type="button"
-                    className={`admin-pill ${statusFilter === status ? "is-active" : ""}`}
+                    className={`admin-pill ${
+                      statusFilter === status ? "is-active" : ""
+                    }`}
                     onClick={() => setStatusFilter(status)}
                   >
                     {status} ({count})
@@ -424,13 +484,15 @@ export default function AdminConsole({
               <p className="admin-empty">No orders match the current filter.</p>
             ) : (
               <ul>
-                {filteredOrders.map((o) => {
-                  const isExpanded = expandedOrderId === o._id;
-                  const allowed = ALLOWED_NEXT_STATUSES[o.status] || ORDER_STATUSES.slice(1);
+                {filteredOrders.map((o, idx) => {
+                  const orderKey = getOrderKey(o, idx);
+                  const isExpanded = expandedOrderId === orderKey;
+                  const allowed =
+                    ALLOWED_NEXT_STATUSES[o.status] || ORDER_STATUSES.slice(1);
                   const options = Array.from(new Set([o.status, ...allowed]));
 
                   return (
-                    <li key={o._id} className="admin-order-card">
+                    <li key={orderKey} className="admin-order-card">
                       <div className="admin-order-row-main">
                         <div className="admin-order-meta">
                           <strong>{o.orderNumber}</strong>
@@ -438,8 +500,9 @@ export default function AdminConsole({
                             {o.status}
                           </span>
                           <span className="admin-muted-text">
-                            NPR {Number(o.totalNpr || 0).toLocaleString("en-NP")} ·{" "}
-                            {o.paymentMethod} ({o.paymentStatus}) · {o.deliveryZone}
+                            NPR {Number(o.totalNpr || 0).toLocaleString("en-NP")}{" "}
+                            · {o.paymentMethod} ({o.paymentStatus}) ·{" "}
+                            {o.deliveryZone}
                           </span>
                         </div>
 
@@ -447,16 +510,16 @@ export default function AdminConsole({
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedOrderId(isExpanded ? null : o._id)
+                              setExpandedOrderId(isExpanded ? null : orderKey)
                             }
                           >
                             {isExpanded ? "Hide" : "Details"}
                           </button>
                           <select
                             value={o.status}
-                            disabled={savingId === o._id}
+                            disabled={savingId === orderKey}
                             onChange={(e) =>
-                              handleStatusChange(o._id, e.target.value)
+                              handleStatusChange(o, idx, e.target.value)
                             }
                           >
                             {options.map((st) => (
@@ -487,7 +550,9 @@ export default function AdminConsole({
                               ? o.items
                                   .map(
                                     (item) =>
-                                      `${item.name} × ${item.quantity} (NPR ${item.priceNpr})`
+                                      `${item.title || item.name} x ${
+                                        item.quantity
+                                      } (NPR ${item.priceNpr ?? item.price ?? 0})`
                                   )
                                   .join(" · ")
                               : "—"}
@@ -507,7 +572,7 @@ export default function AdminConsole({
               <input
                 type="search"
                 className="admin-search"
-                placeholder="Search product name or category..."
+                placeholder="Search product title, category, or slug..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -523,7 +588,9 @@ export default function AdminConsole({
                 <button
                   key={item.key}
                   type="button"
-                  className={`admin-pill ${stockFilter === item.key ? "is-active" : ""}`}
+                  className={`admin-pill ${
+                    stockFilter === item.key ? "is-active" : ""
+                  }`}
                   onClick={() => setStockFilter(item.key)}
                 >
                   {item.label}
@@ -534,21 +601,28 @@ export default function AdminConsole({
             <form className="admin-create-form" onSubmit={handleCreateSubmit}>
               <input
                 type="text"
-                placeholder="Product name"
+                placeholder="Product title"
                 required
-                value={newProduct.name}
+                value={newProduct.title}
                 onChange={(e) =>
-                  setNewProduct((prev) => ({ ...prev, name: e.target.value }))
+                  setNewProduct((prev) => ({ ...prev, title: e.target.value }))
                 }
               />
-              <input
-                type="text"
-                placeholder="Category"
+              <select
+                aria-label="Product category"
                 value={newProduct.category}
                 onChange={(e) =>
-                  setNewProduct((prev) => ({ ...prev, category: e.target.value }))
+                  setNewProduct((prev) => ({
+                    ...prev,
+                    category: e.target.value,
+                  }))
                 }
-              />
+              >
+                <option value="Women">Women</option>
+                <option value="Men">Men</option>
+                <option value="Accessories">Accessories</option>
+                <option value="Footwear">Footwear</option>
+              </select>
               <input
                 type="number"
                 min="0"
@@ -556,7 +630,10 @@ export default function AdminConsole({
                 required
                 value={newProduct.priceNpr}
                 onChange={(e) =>
-                  setNewProduct((prev) => ({ ...prev, priceNpr: e.target.value }))
+                  setNewProduct((prev) => ({
+                    ...prev,
+                    priceNpr: e.target.value,
+                  }))
                 }
               />
               <input
@@ -577,7 +654,9 @@ export default function AdminConsole({
                 }
               />
               <button type="submit" disabled={savingId === "create-product"}>
-                {savingId === "create-product" ? "Creating..." : "Create Product"}
+                {savingId === "create-product"
+                  ? "Creating..."
+                  : "Create Product"}
               </button>
             </form>
 
@@ -585,37 +664,39 @@ export default function AdminConsole({
               <p className="admin-empty">No products match the current filter.</p>
             ) : (
               <ul>
-                {filteredProducts.map((p) => {
-                  const variants = getDraftVariants(p);
+                {filteredProducts.map((p, idx) => {
+                  const productKey = getProductKey(p, idx);
+                  const title = getProductTitle(p);
+                  const variants = getDraftVariants(p, idx);
                   const stockNum = variants.reduce(
                     (sum, v) => sum + Math.max(0, Number(v.stock || 0)),
                     0
                   );
                   const isArchived =
                     p.isActive === false || p.archived === true;
-                  const isExpanded = expandedProductId === p._id;
+                  const isExpanded = expandedProductId === productKey;
                   const stockClass = isArchived
                     ? "badge-cancelled"
                     : stockNum <= 0
-                    ? "badge-cancelled"
-                    : stockNum <= LOW_STOCK_THRESHOLD
-                    ? "badge-placed"
-                    : "badge-delivered";
+                      ? "badge-cancelled"
+                      : stockNum <= LOW_STOCK_THRESHOLD
+                        ? "badge-placed"
+                        : "badge-delivered";
 
                   return (
-                    <li key={p._id} className="admin-order-card">
+                    <li key={productKey} className="admin-order-card">
                       <div className="admin-order-row-main">
                         <div className="admin-order-meta">
-                          <strong>{p.name}</strong>
+                          <strong>{title}</strong>
                           <span className="admin-muted-text">{p.category}</span>
                           <span className={`admin-badge ${stockClass}`}>
                             {isArchived
                               ? "Archived"
                               : stockNum <= 0
-                              ? "Out of stock"
-                              : stockNum <= LOW_STOCK_THRESHOLD
-                              ? `Low (${stockNum})`
-                              : `In stock (${stockNum})`}
+                                ? "Out of stock"
+                                : stockNum <= LOW_STOCK_THRESHOLD
+                                  ? `Low (${stockNum})`
+                                  : `In stock (${stockNum})`}
                           </span>
                           <span className="admin-muted-text">
                             {variants.length} variant(s)
@@ -626,45 +707,50 @@ export default function AdminConsole({
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedProductId(isExpanded ? null : p._id)
+                              setExpandedProductId(
+                                isExpanded ? null : productKey
+                              )
                             }
                           >
                             {isExpanded ? "Close Variants" : "Edit Variants"}
                           </button>
                           <button
                             type="button"
-                            disabled={savingId === `archive-${p._id}`}
-                            onClick={() => handleToggleArchive(p)}
+                            disabled={savingId === `archive-${productKey}`}
+                            onClick={() => handleToggleArchive(p, idx)}
                           >
-                            {savingId === `archive-${p._id}`
+                            {savingId === `archive-${productKey}`
                               ? "Updating..."
                               : isArchived
-                              ? "Restore"
-                              : "Archive"}
+                                ? "Restore"
+                                : "Archive"}
                           </button>
                         </div>
                       </div>
 
                       {isExpanded && (
                         <div className="admin-order-details">
-                          {variants.map((v, idx) => (
+                          {variants.map((v, vIdx) => (
                             <div
-                              key={`${p._id}-${v.sku}-${idx}`}
+                              key={`${productKey}-${v.sku}-${vIdx}`}
                               className="admin-order-row-main"
                             >
                               <span>
-                                <strong>{v.size}</strong> / {v.color} ({v.sku})
+                                <strong>{v.size}</strong> / {v.colorName} (
+                                {v.sku})
                               </span>
                               <div className="admin-order-actions">
                                 <input
                                   type="number"
                                   min="0"
-                                  aria-label={`${p.name} variant ${idx + 1} price NPR`}
+                                  aria-label={`${title} variant ${
+                                    vIdx + 1
+                                  } price NPR`}
                                   value={v.priceNpr}
                                   onChange={(e) =>
                                     updateVariantField(
                                       p,
-                                      idx,
+                                      vIdx,
                                       "priceNpr",
                                       e.target.value
                                     )
@@ -673,12 +759,14 @@ export default function AdminConsole({
                                 <input
                                   type="number"
                                   min="0"
-                                  aria-label={`${p.name} variant ${idx + 1} stock`}
+                                  aria-label={`${title} variant ${
+                                    vIdx + 1
+                                  } stock`}
                                   value={v.stock}
                                   onChange={(e) =>
                                     updateVariantField(
                                       p,
-                                      idx,
+                                      vIdx,
                                       "stock",
                                       e.target.value
                                     )
@@ -690,10 +778,10 @@ export default function AdminConsole({
                           <div className="admin-order-actions">
                             <button
                               type="button"
-                              disabled={savingId === p._id}
-                              onClick={() => handleSaveVariants(p)}
+                              disabled={savingId === productKey}
+                              onClick={() => handleSaveVariants(p, idx)}
                             >
-                              {savingId === p._id
+                              {savingId === productKey
                                 ? "Saving..."
                                 : "Save Variants"}
                             </button>

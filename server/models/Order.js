@@ -83,12 +83,13 @@ const orderSchema = new mongoose.Schema(
       default: "pending",
     },
     paymentRef: { type: String, default: "", trim: true },
-    idempotencyKey: { type: String, unique: true, sparse: true, trim: true },
+    idempotencyKey: { type: String, trim: true },
     status: {
       type: String,
       enum: ["placed", "confirmed", "dispatched", "delivered", "cancelled"],
       default: "placed",
     },
+    restockedAt: { type: Date, default: null },
     shippingAddress: {
       fullName: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true },
@@ -101,5 +102,14 @@ const orderSchema = new mongoose.Schema(
 );
 
 orderSchema.index({ user: 1, createdAt: -1 });
+orderSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      idempotencyKey: { $type: "string", $gt: "" },
+    },
+  }
+);
 
 export default mongoose.model("Order", orderSchema);

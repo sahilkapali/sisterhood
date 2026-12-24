@@ -37,6 +37,10 @@ function getProductImage(product, fallback = "") {
   return product.image || product.images?.[0] || fallback;
 }
 
+function getProductPriceNpr(product) {
+  return product?.priceNpr ?? product?.price ?? 0;
+}
+
 function normalizeAngle(deg) {
   const mod = deg % 360;
   return mod < 0 ? mod + 360 : mod;
@@ -44,6 +48,8 @@ function normalizeAngle(deg) {
 
 export default function Home({
   products = [],
+  activeFilter = "All",
+  onFilterChange,
   onOpenProduct,
   onQuickView,
   onAddToBag,
@@ -56,42 +62,54 @@ export default function Home({
 }) {
   const prefersReducedMotion = useReducedMotion();
 
-  const lookbookItems = useMemo(() => {
-    if (!Array.isArray(products) || products.length === 0) return [];
-    return products.slice(0, 8);
+  const activeProducts = useMemo(() => {
+    if (!Array.isArray(products)) return [];
+    return products.filter(
+      (item) => item && item.isActive !== false && item.archived !== true
+    );
   }, [products]);
+
+  const lookbookItems = useMemo(() => activeProducts.slice(0, 8), [activeProducts]);
 
   const featuredProducts = useMemo(() => {
-    if (!Array.isArray(products)) return [];
-    return products.slice(0, 8);
-  }, [products]);
+    const normalizedFilter = String(activeFilter || "All").trim().toLowerCase();
+    let filtered = activeProducts;
+
+    if (normalizedFilter === "signature") {
+      filtered = activeProducts.filter((item) => Boolean(item.isBestSeller));
+    } else if (normalizedFilter && normalizedFilter !== "all") {
+      const target =
+        normalizedFilter === "heritage" ? "footwear" : normalizedFilter;
+      filtered = activeProducts.filter(
+        (item) => String(item.category || "").toLowerCase() === target
+      );
+    }
+
+    return (filtered.length > 0 ? filtered : activeProducts).slice(0, 8);
+  }, [activeProducts, activeFilter]);
 
   const pillarCards = useMemo(() => {
-    const safeProducts = Array.isArray(products) ? products : [];
-    const primaryFallback = getProductImage(safeProducts[0], "");
+    const primaryFallback = getProductImage(activeProducts[0], "");
 
     return COLLECTION_PILLARS.map((pillar, index) => {
-      const matched = safeProducts.find((item) => {
-        const cats = [
-          item.category,
-          item.collection,
-          ...(Array.isArray(item.categories) ? item.categories : []),
-          ...(Array.isArray(item.tags) ? item.tags : []),
-        ]
-          .filter(Boolean)
-          .map((v) => String(v).toLowerCase());
-
-        return cats.some((c) => c.includes(pillar.filter.toLowerCase()));
+      const matched = activeProducts.find((item) => {
+        if (pillar.filter === "Signature") {
+          return Boolean(item.isBestSeller);
+        }
+        return (
+          String(item.category || "").toLowerCase() ===
+          pillar.filter.toLowerCase()
+        );
       });
 
-      const fallbackItem = safeProducts[index] || safeProducts[0];
+      const fallbackItem = activeProducts[index] || activeProducts[0];
       const image =
         getProductImage(matched, "") ||
         getProductImage(fallbackItem, primaryFallback);
 
       return { ...pillar, image };
     });
-  }, [products]);
+  }, [activeProducts]);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [orbitAngle, setOrbitAngle] = useState(0);
@@ -103,6 +121,12 @@ export default function Home({
     startAngle: 0,
     moved: false,
   });
+
+  useEffect(() => {
+    if (selectedIndex >= lookbookItems.length) {
+      setSelectedIndex(0);
+    }
+  }, [lookbookItems.length, selectedIndex]);
 
   useEffect(() => {
     if (!scrollTarget) return;
@@ -191,6 +215,7 @@ export default function Home({
   };
 
   const goToArchive = (filter = "All") => {
+    onFilterChange?.(filter);
     if (typeof onNavigateCollections === "function") {
       onNavigateCollections(filter);
     } else {
@@ -227,10 +252,11 @@ export default function Home({
                   const angle = idx * stepAngle;
                   const isSelected = idx === selectedIndex;
                   const cardImg = getProductImage(item, "");
+                  const cardName = item.title || item.name || "Piece";
 
                   return (
                     <button
-                      key={item.id ?? idx}
+                      key={item.id || item.slug || idx}
                       type="button"
                       className={`lookbook-360-card ${
                         isSelected ? "is-selected" : ""
@@ -240,7 +266,7 @@ export default function Home({
                           -angle - orbitAngle
                         }deg)`,
                       }}
-                      aria-label={`Inspect ${item.name} in lookbook`}
+                      aria-label={`Inspect ${cardName} in lookbook`}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (dragStateRef.current.moved) return;
@@ -249,11 +275,11 @@ export default function Home({
                       }}
                     >
                       {cardImg && (
-                        <img src={cardImg} alt={item.name} draggable={false} />
+                        <img src={cardImg} alt={cardName} draggable={false} />
                       )}
                       <span className="lookbook-360-card-label">
                         {String(idx + 1).padStart(2, "0")} •{" "}
-                        {formatNpr(item.price)}
+                        {formatNpr(getProductPriceNpr(item))}
                       </span>
                     </button>
                   );
@@ -268,21 +294,27 @@ export default function Home({
                     if (dragStateRef.current.moved) return;
                     onQuickView?.(activeLookbookItem);
                   }}
-                  aria-label={`Quick view ${activeLookbookItem.name}`}
+                  aria-label={`Quick view ${
+                    activeLookbookItem.title || activeLookbookItem.name || "piece"
+                  }`}
                 >
                   {getProductImage(activeLookbookItem, "") && (
                     <img
                       src={getProductImage(activeLookbookItem, "")}
-                      alt={activeLookbookItem.name}
+                      alt={
+                        activeLookbookItem.title ||
+                        activeLookbookItem.name ||
+                        "Featured piece"
+                      }
                       draggable={false}
                     />
                   )}
                   <div className="lookbook-center-caption">
                     <span className="lookbook-center-name">
-                      {activeLookbookItem.name}
+                      {activeLookbookItem.title || activeLookbookItem.name}
                     </span>
                     <span className="lookbook-center-cta">
-                      <span>{formatNpr(activeLookbookItem.price)}</span>
+                      <span>{formatNpr(getProductPriceNpr(activeLookbookItem))}</span>
                       <ArrowRight size={12} aria-hidden="true" />
                     </span>
                   </div>
@@ -364,21 +396,24 @@ export default function Home({
           </div>
 
           <div className="products-grid-4">
-            {featuredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onOpenProduct={onOpenProduct}
-                onQuickView={onQuickView}
-                onAddToBag={onAddToBag}
-                onToggleWishlist={onToggleWishlist}
-                isWishlisted={
-                  typeof isWishlisted === "function"
-                    ? Boolean(isWishlisted(product.id))
-                    : false
-                }
-              />
-            ))}
+            {featuredProducts.map((product) => {
+              const productKey = product.id || product.slug || product.productId;
+              return (
+                <ProductCard
+                  key={productKey}
+                  product={product}
+                  onOpenProduct={onOpenProduct}
+                  onQuickView={onQuickView}
+                  onAddToBag={onAddToBag}
+                  onToggleWishlist={onToggleWishlist}
+                  isWishlisted={
+                    typeof isWishlisted === "function"
+                      ? Boolean(isWishlisted(productKey))
+                      : false
+                  }
+                />
+              );
+            })}
           </div>
         </div>
       </section>

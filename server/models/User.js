@@ -29,11 +29,20 @@ const userSchema = new mongoose.Schema(
       enum: ["customer", "admin"],
       default: "customer",
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    disabled: {
+      type: Boolean,
+      default: false,
+    },
     shippingAddress: {
-      fullName: { type: String, default: "" },
-      phone: { type: String, default: "" },
-      city: { type: String, default: "Kathmandu" },
-      addressLine: { type: String, default: "" },
+      fullName: { type: String, default: "", trim: true },
+      phone: { type: String, default: "", trim: true },
+      district: { type: String, default: "", trim: true },
+      city: { type: String, default: "Kathmandu", trim: true },
+      addressLine: { type: String, default: "", trim: true },
     },
   },
   { timestamps: true }

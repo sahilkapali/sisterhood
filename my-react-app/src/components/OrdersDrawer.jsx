@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { X, Package } from "lucide-react";
-import { apiRequest } from "../utils/api";
-
-function formatNpr(amount) {
-  return `NPR ${Number(amount || 0).toLocaleString("en-NP")}`;
-}
+import { apiRequest } from "../utils/api.js";
+import { formatNpr } from "../utils/formatPrice.js";
 
 function formatPaymentMethod(method) {
-  if (method === "esewa_sandbox") return "eSewa";
-  if (method === "khalti_sandbox") return "Khalti";
+  if (method === "cod") return "Cash on Delivery";
+  if (method === "esewa_sandbox") return "eSewa (Legacy Sandbox)";
+  if (method === "khalti_sandbox") return "Khalti (Legacy Sandbox)";
   return "Cash on Delivery";
+}
+
+function formatOrderDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-GB");
 }
 
 export default function OrdersDrawer({ open, isOpen, onClose, user }) {
@@ -28,18 +33,19 @@ export default function OrdersDrawer({ open, isOpen, onClose, user }) {
 
     if (!drawerOpen) return;
 
+    const controller = new AbortController();
     let active = true;
     setLoading(true);
     setError("");
 
-    apiRequest("/orders/my-orders")
+    apiRequest("/orders/my-orders", { signal: controller.signal })
       .then((data) => {
         if (!active) return;
-        setOrders(Array.isArray(data.orders) ? data.orders : []);
+        setOrders(Array.isArray(data?.orders) ? data.orders : []);
       })
       .catch((err) => {
-        if (!active) return;
-        setError(err.message || "Could not load orders.");
+        if (!active || err?.name === "AbortError") return;
+        setError(err?.message || "Could not load orders.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -47,6 +53,7 @@ export default function OrdersDrawer({ open, isOpen, onClose, user }) {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [drawerOpen, user]);
 
@@ -104,9 +111,13 @@ export default function OrdersDrawer({ open, isOpen, onClose, user }) {
               <p>Orders are tied to your authenticated Sisterhood account.</p>
             </div>
           ) : loading ? (
-            <p className="ml-body-text">Loading orders...</p>
+            <p className="ml-body-text" role="status">
+              Loading orders...
+            </p>
           ) : error ? (
-            <p className="form-error-msg">{error}</p>
+            <p className="form-error-msg" role="alert">
+              {error}
+            </p>
           ) : orders.length === 0 ? (
             <div className="drawer-empty-state">
               <Package size={28} aria-hidden="true" />
@@ -116,24 +127,34 @@ export default function OrdersDrawer({ open, isOpen, onClose, user }) {
           ) : (
             <div className="cart-items-list">
               {orders.map((order) => (
-                <div key={order._id || order.orderNumber} className="cart-item-row">
+                <div
+                  key={order._id || order.orderNumber}
+                  className="cart-item-row"
+                >
                   <div className="cart-item-details">
                     <div className="cart-item-top">
                       <h4>{order.orderNumber}</h4>
                       <span className="order-ref-badge">{order.status}</span>
                     </div>
                     <p className="cart-item-variant">
-                      {new Date(order.createdAt).toLocaleDateString("en-GB")} •{" "}
+                      {formatOrderDate(order.createdAt)} •{" "}
                       {formatPaymentMethod(order.paymentMethod)}
                     </p>
                     <p className="cart-item-variant">
-                      {order.items
-                        ?.map((i) => `${i.title} (${i.size} ×${i.quantity})`)
-                        .join(", ")}
+                      {Array.isArray(order.items) && order.items.length > 0
+                        ? order.items
+                            .map(
+                              (i) =>
+                                `${i.title || i.name || "Item"} (${i.size || "M"} ×${i.quantity || 1})`
+                            )
+                            .join(", ")
+                        : "—"}
                     </p>
                     <div className="cart-item-bottom">
                       <span className="cart-item-variant">
-                        {order.shippingAddress?.city}
+                        {order.shippingAddress?.district ||
+                          order.shippingAddress?.city ||
+                          ""}
                       </span>
                       <span className="cart-item-subtotal">
                         {formatNpr(order.totalNpr)}

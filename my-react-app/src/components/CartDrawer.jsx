@@ -1,4 +1,3 @@
-
 import React, {
   useState,
   useEffect,
@@ -19,12 +18,15 @@ import {
   Trash2,
   ShoppingBag,
   ArrowRight,
-  Wallet,
   Banknote,
 } from "lucide-react";
 
 import { formatNpr } from "../utils/formatPrice.js";
-import { apiRequest } from "../utils/api.js";
+import {
+  apiRequest,
+  getOrCreateIdempotencyKey,
+  clearIdempotencyKey,
+} from "../utils/api.js";
 
 const VALLEY_DISTRICTS = [
   "Kathmandu",
@@ -41,22 +43,12 @@ const OUTSIDE_VALLEY_DISTRICTS = [
   "Other District",
 ];
 
-// Only payment methods supported by the backend.
+// Backend checkout currently supports Cash on Delivery (COD) only.
 const PAYMENT_OPTIONS = [
   {
     id: "cod",
     label: "Cash on Delivery",
     icon: Banknote,
-  },
-  {
-    id: "esewa_sandbox",
-    label: "eSewa",
-    icon: Wallet,
-  },
-  {
-    id: "khalti_sandbox",
-    label: "Khalti",
-    icon: Wallet,
   },
 ];
 
@@ -100,10 +92,11 @@ function isValidNepalPhone(raw) {
 
 function getItemKey(item) {
   return (
+    item.key ||
     item.variantKey ||
     `${item._id || item.id || item.slug}__${
       item.size || "M"
-    }__${item.shade || item.color || "Noir"}`
+    }__${item.shade || item.color || item.colorName || "Noir"}`
   );
 }
 
@@ -117,16 +110,8 @@ function getProductIdentifier(item) {
   );
 }
 
-function normalizePaymentMethod(method) {
-  const supportedMethods = [
-    "cod",
-    "esewa_sandbox",
-    "khalti_sandbox",
-  ];
-
-  return supportedMethods.includes(method)
-    ? method
-    : "cod";
+function normalizePaymentMethod() {
+  return "cod";
 }
 
 export default function CartDrawer({
@@ -289,7 +274,7 @@ export default function CartDrawer({
   // Create the order payload expected by orderRoutes.js.
   const buildOrderPayload = () => ({
     items: items.map((item) => ({
-      productId: getProductIdentifier(item),
+      productId: item.productId || undefined,
       slug: item.slug || undefined,
       colorName:
         item.shade ||
@@ -308,11 +293,13 @@ export default function CartDrawer({
         ? "outside_valley"
         : "kathmandu_valley",
 
-    paymentMethod: normalizePaymentMethod(paymentMethod),
+    paymentMethod: "cod",
+    idempotencyKey: getOrCreateIdempotencyKey("checkout"),
 
     shippingAddress: {
       fullName: customerName.trim(),
       phone: phone.trim(),
+      district,
       city: district,
       addressLine: address.trim(),
     },
@@ -376,12 +363,12 @@ export default function CartDrawer({
     }
 
     const invalidItem = items.find(
-      (item) => !getProductIdentifier(item)
+      (item) => !item.slug && !item.productId && !item._id && !item.id
     );
 
     if (invalidItem) {
       setCheckoutError(
-        "A product in your bag has no valid product ID. Please remove it and add it again."
+        "A product in your bag has no valid product identifier. Please remove it and add it again."
       );
       return;
     }
@@ -404,7 +391,8 @@ export default function CartDrawer({
 
       const createdOrder = response.order;
 
-      // Clear the cart only after successful backend confirmation.
+      // Clear idempotency key and cart only after confirmed order creation.
+      clearIdempotencyKey("checkout");
       onClearCart?.();
 
       setAddress("");
@@ -648,6 +636,14 @@ export default function CartDrawer({
                       item.color ||
                       item.colorName;
 
+                    const unitPrice = Number(
+                      item.unitPriceNpr ?? item.price ?? 0
+                    );
+                    const qty = Math.max(
+                      0,
+                      Number(item.quantity) || 0
+                    );
+
                     return (
                       <div
                         key={itemKey}
@@ -754,7 +750,7 @@ export default function CartDrawer({
                                 onClick={() =>
                                   onUpdateQuantity?.(
                                     itemKey,
-                                    -1
+                                    qty - 1
                                   )
                                 }
                                 style={{
@@ -767,9 +763,7 @@ export default function CartDrawer({
                                 <Minus size={13} />
                               </button>
 
-                              <span>
-                                {item.quantity}
-                              </span>
+                              <span>{qty}</span>
 
                               <button
                                 type="button"
@@ -777,7 +771,7 @@ export default function CartDrawer({
                                 onClick={() =>
                                   onUpdateQuantity?.(
                                     itemKey,
-                                    1
+                                    qty + 1
                                   )
                                 }
                                 style={{
@@ -792,10 +786,7 @@ export default function CartDrawer({
                             </div>
 
                             <strong>
-                              {formatNpr(
-                                Number(item.price || 0) *
-                                  Number(item.quantity || 0)
-                              )}
+                              {formatNpr(unitPrice * qty)}
                             </strong>
                           </div>
                         </div>
@@ -962,7 +953,7 @@ export default function CartDrawer({
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "1fr 1fr",
+                          gridTemplateColumns: "1fr",
                           gap: "8px",
                         }}
                       >
@@ -999,7 +990,8 @@ export default function CartDrawer({
                                 color: selected
                                   ? GOLD_DARK_TEXT
                                   : TEXT_PRIMARY,
-                                fontSize: "0.76rem",
+                                fontSize: "0.78rem",
+                                fontWeight: 500,
                                 cursor: "pointer",
                               }}
                             >
@@ -1018,9 +1010,7 @@ export default function CartDrawer({
                           lineHeight: 1.5,
                         }}
                       >
-                        {paymentMethod === "cod"
-                          ? "Pay when your order is delivered."
-                          : "Sandbox payment selection only. Payment gateway verification must be configured before accepting live online payments."}
+                        Pay in NPR when your order is delivered.
                       </p>
                     </div>
 

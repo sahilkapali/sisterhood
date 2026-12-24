@@ -1,4 +1,3 @@
-
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
 
 const defaultApiUrl = import.meta.env.DEV
@@ -19,16 +18,52 @@ const TOKEN_KEY = "sisterhood_jwt";
 
 export function getAuthToken() {
   if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(TOKEN_KEY) || "";
+  try {
+    return window.localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
 }
 
 export function setAuthToken(token) {
   if (typeof window === "undefined") return;
 
-  if (token) {
-    window.localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    window.localStorage.removeItem(TOKEN_KEY);
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode write errors
+  }
+}
+
+export function getOrCreateIdempotencyKey(scope = "checkout") {
+  if (typeof window === "undefined") {
+    return `${scope}-${Date.now()}`;
+  }
+  const key = `sisterhood_idem_${scope}`;
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const generated =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${scope}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(key, generated);
+    return generated;
+  } catch {
+    return `${scope}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function clearIdempotencyKey(scope = "checkout") {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(`sisterhood_idem_${scope}`);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -49,10 +84,10 @@ export async function apiRequest(path, options = {}) {
     ...(options.body !== undefined && !isFormData
       ? { "Content-Type": "application/json" }
       : {}),
-    ...options.headers,
+    ...(options.headers || {}),
   };
 
-  if (token) {
+  if (token && !headers.Authorization && !headers.authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
 
@@ -71,7 +106,7 @@ export async function apiRequest(path, options = {}) {
       }
     );
   } catch (error) {
-    if (error.name === "AbortError") throw error;
+    if (error?.name === "AbortError") throw error;
 
     throw new Error(
       "Unable to connect to the Sisterhood server. Please check your internet connection and backend deployment."
@@ -92,7 +127,7 @@ export async function apiRequest(path, options = {}) {
 
   if (!response.ok) {
     const error = new Error(
-      data.message ||
+      data?.message ||
         `Request failed with status ${response.status}`
     );
 

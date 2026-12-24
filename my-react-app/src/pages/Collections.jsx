@@ -18,36 +18,32 @@ function getBannerImage(products = []) {
   return first.image || first.images?.[0] || "";
 }
 
+function getPriceNpr(product) {
+  const num = Number(product?.priceNpr ?? product?.price ?? 0);
+  return Number.isFinite(num) ? num : 0;
+}
+
 function matchesCategory(product, filter) {
-  if (!filter || String(filter).toLowerCase() === "all") {
+  if (!product || product.isActive === false || product.archived === true) {
+    return false;
+  }
+
+  if (!filter || String(filter).trim().toLowerCase() === "all") {
     return true;
   }
 
   const normalizedFilter = String(filter).trim().toLowerCase();
-  const candidates = [
-    product.category,
-    product.collection,
-    product.department,
-    ...(Array.isArray(product.categories) ? product.categories : []),
-    ...(Array.isArray(product.tags) ? product.tags : []),
-  ]
-    .filter(Boolean)
-    .map((v) => String(v).trim().toLowerCase());
 
   if (normalizedFilter === "signature") {
-    return (
-      Boolean(product.isSignature) ||
-      Boolean(product.bestseller) ||
-      candidates.some(
-        (c) =>
-          c.includes("signature") ||
-          c.includes("bestseller") ||
-          c.includes("archive")
-      )
+    return Boolean(
+      product.isBestSeller ?? product.bestSeller ?? product.isSignature
     );
   }
 
-  return candidates.some((c) => c.includes(normalizedFilter));
+  const targetCategory =
+    normalizedFilter === "heritage" ? "footwear" : normalizedFilter;
+
+  return String(product.category || "").trim().toLowerCase() === targetCategory;
 }
 
 export function Collections({
@@ -74,25 +70,38 @@ export function Collections({
     setSearchQuery(initialQuery || "");
   }, [initialQuery]);
 
-  const bannerImg = useMemo(() => getBannerImage(products), [products]);
+  const activeProducts = useMemo(
+    () =>
+      (Array.isArray(products) ? products : []).filter(
+        (item) => item && item.isActive !== false && item.archived !== true
+      ),
+    [products]
+  );
+
+  const bannerImg = useMemo(
+    () => getBannerImage(activeProducts),
+    [activeProducts]
+  );
 
   const filteredProducts = useMemo(() => {
-    const safeList = Array.isArray(products) ? products : [];
     const q = searchQuery.trim().toLowerCase();
 
-    const matched = safeList.filter((item) => {
-      const categoryOk = matchesCategory(item, selectedCategory);
-      if (!categoryOk) return false;
+    const matched = activeProducts.filter((item) => {
+      if (!matchesCategory(item, selectedCategory)) return false;
 
       if (!q) return true;
       const haystack = [
-        item.name,
         item.title,
+        item.name,
+        item.subtitle,
+        item.slug,
         item.category,
         item.collection,
         item.description,
-        item.fabric,
-        ...(Array.isArray(item.tags) ? item.tags : []),
+        item.composition,
+        ...(Array.isArray(item.variants)
+          ? item.variants.map((v) => v?.colorName)
+          : []),
       ]
         .filter(Boolean)
         .join(" ")
@@ -103,17 +112,19 @@ export function Collections({
 
     const sorted = [...matched];
     if (sortBy === "price-asc") {
-      sorted.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+      sorted.sort((a, b) => getPriceNpr(a) - getPriceNpr(b));
     } else if (sortBy === "price-desc") {
-      sorted.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+      sorted.sort((a, b) => getPriceNpr(b) - getPriceNpr(a));
     } else if (sortBy === "name-asc") {
       sorted.sort((a, b) =>
-        String(a.name || "").localeCompare(String(b.name || ""))
+        String(a.title || a.name || "").localeCompare(
+          String(b.title || b.name || "")
+        )
       );
     }
 
     return sorted;
-  }, [products, selectedCategory, searchQuery, sortBy]);
+  }, [activeProducts, selectedCategory, searchQuery, sortBy]);
 
   const handleResetAll = () => {
     setSelectedCategory("All");
@@ -238,21 +249,24 @@ export function Collections({
           </div>
         ) : (
           <div className="products-grid-4">
-            {filteredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onOpenProduct={onOpenProduct}
-                onQuickView={onQuickView}
-                onAddToBag={onAddToBag}
-                onToggleWishlist={onToggleWishlist}
-                isWishlisted={
-                  typeof isWishlisted === "function"
-                    ? Boolean(isWishlisted(product.id))
-                    : false
-                }
-              />
-            ))}
+            {filteredProducts.map((product) => {
+              const productKey = product.id || product.slug || product.productId;
+              return (
+                <ProductCard
+                  key={productKey}
+                  product={product}
+                  onOpenProduct={onOpenProduct}
+                  onQuickView={onQuickView}
+                  onAddToBag={onAddToBag}
+                  onToggleWishlist={onToggleWishlist}
+                  isWishlisted={
+                    typeof isWishlisted === "function"
+                      ? Boolean(isWishlisted(productKey))
+                      : false
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </div>

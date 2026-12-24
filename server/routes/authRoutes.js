@@ -6,6 +6,8 @@ import { protect } from "../middleware/auth.js";
 
 const router = express.Router();
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function signToken(userId) {
   const secret = process.env.JWT_SECRET;
 
@@ -18,7 +20,7 @@ function signToken(userId) {
   return jwt.sign(
     { sub: String(userId) },
     secret,
-    { expiresIn: "7d" }
+    { expiresIn: "7d", algorithm: "HS256" }
   );
 }
 
@@ -49,13 +51,19 @@ router.post("/register", async (req, res, next) => {
       });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      return res.status(400).json({
+        message: "Please enter a valid email address.",
+      });
+    }
+
     if (typeof phone !== "string") {
       return res.status(400).json({
         message: "Phone number must be a string.",
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
     const normalizedPhone = phone.trim();
 
     if (normalizedPhone) {
@@ -101,7 +109,7 @@ router.post("/register", async (req, res, next) => {
       user: formatUser(user),
     });
   } catch (error) {
-    if (error.code === 11000) {
+    if (error?.code === 11000) {
       return res.status(409).json({
         message: "Email is already registered.",
       });
@@ -126,13 +134,26 @@ router.post("/login", async (req, res, next) => {
       });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
+    }
+
     const user = await User.findOne({
-      email: email.trim().toLowerCase(),
+      email: normalizedEmail,
     }).select("+passwordHash");
 
     if (!user || !user.passwordHash) {
       return res.status(401).json({
         message: "Invalid email or password.",
+      });
+    }
+
+    if (user.isActive === false || user.disabled === true) {
+      return res.status(403).json({
+        message: "Account is disabled.",
       });
     }
 
@@ -166,6 +187,12 @@ router.get("/me", protect, async (req, res, next) => {
     if (!freshUser) {
       return res.status(404).json({
         message: "User not found.",
+      });
+    }
+
+    if (freshUser.isActive === false || freshUser.disabled === true) {
+      return res.status(403).json({
+        message: "Account is disabled.",
       });
     }
 

@@ -15,6 +15,8 @@ const COLLECTION_LINKS = [
   { label: "Artisan Footwear", filter: "Footwear" },
 ];
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function Footer({
   onNavigate,
   onSelectCollection,
@@ -34,7 +36,7 @@ export default function Footer({
   const handleDispatchSubmit = (e) => {
     e.preventDefault();
     const trimmed = email.trim();
-    if (!trimmed || !trimmed.includes("@")) {
+    if (!EMAIL_PATTERN.test(trimmed)) {
       onShowToast?.("Please enter a valid email address for Atelier Dispatch.");
       return;
     }
@@ -328,7 +330,7 @@ export default function Footer({
               </form>
 
               {subscribed && (
-                <span className="ml-dispatch-status">
+                <span className="ml-dispatch-status" role="status">
                   <Sparkles size={12} aria-hidden="true" />
                   <span>You&apos;re on the private dispatch list.</span>
                 </span>

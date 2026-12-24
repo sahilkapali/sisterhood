@@ -17,10 +17,18 @@ export default function WishlistDrawer({
   const prefersReducedMotion = useReducedMotion();
 
   const savedProducts = useMemo(() => {
-    const idSet = new Set(Array.isArray(wishlistIds) ? wishlistIds : []);
-    return (Array.isArray(products) ? products : []).filter((p) =>
-      idSet.has(p.id)
+    const idSet = new Set(
+      (Array.isArray(wishlistIds) ? wishlistIds : [])
+        .map((id) => String(id ?? "").trim())
+        .filter(Boolean)
     );
+    return (Array.isArray(products) ? products : []).filter((p) => {
+      if (!p) return false;
+      const candidates = [p.id, p.slug, p.productId, p._id]
+        .map((val) => String(val ?? "").trim())
+        .filter(Boolean);
+      return candidates.some((candidate) => idSet.has(candidate));
+    });
   }, [products, wishlistIds]);
 
   useEffect(() => {
@@ -136,20 +144,32 @@ export default function WishlistDrawer({
               ) : (
                 <div className="wishlist-list">
                   {savedProducts.map((product) => {
-                    const metaLabel = [product.gender, product.category]
+                    const productKey = String(
+                      product.id || product.slug || product.productId || product._id
+                    );
+                    const displayTitle = product.title || product.name || "Untitled Product";
+                    const displayPrice = product.priceNpr ?? product.price ?? 0;
+                    const displayImage =
+                      product.image ||
+                      (Array.isArray(product.images) ? product.images[0] : "") ||
+                      "";
+                    const metaLabel = [
+                      product.category,
+                      product.inStock === false ? "Out of Stock" : null,
+                    ]
                       .filter(Boolean)
                       .join(" • ");
 
                     return (
-                      <div key={product.id} className="wishlist-item-row">
+                      <div key={productKey} className="wishlist-item-row">
                         <button
                           type="button"
                           className="wishlist-thumb-btn"
                           onClick={() => onOpenProduct?.(product)}
                         >
                           <img
-                            src={product.image}
-                            alt={product.name}
+                            src={displayImage}
+                            alt={displayTitle}
                             width={68}
                             height={86}
                             loading="lazy"
@@ -166,26 +186,31 @@ export default function WishlistDrawer({
                             className="wishlist-item-title"
                             onClick={() => onOpenProduct?.(product)}
                           >
-                            {product.name}
+                            {displayTitle}
                           </button>
                           <span className="wishlist-item-price">
-                            {formatNpr(product.price)}
+                            {formatNpr(displayPrice)}
                           </span>
 
                           <div className="wishlist-item-actions">
                             <button
                               type="button"
                               className="btn-primary-dark compact"
+                              disabled={product.inStock === false}
                               onClick={() => onMoveToBag?.(product)}
                             >
                               <ShoppingBag size={13} aria-hidden="true" />
-                              <span>MOVE TO BAG</span>
+                              <span>
+                                {product.inStock === false
+                                  ? "SOLD OUT"
+                                  : "MOVE TO BAG"}
+                              </span>
                             </button>
                             <button
                               type="button"
                               className="remove-item-btn"
-                              aria-label={`Remove ${product.name} from wishlist`}
-                              onClick={() => onRemove?.(product.id)}
+                              aria-label={`Remove ${displayTitle} from wishlist`}
+                              onClick={() => onRemove?.(productKey)}
                             >
                               <Trash2 size={15} aria-hidden="true" />
                             </button>

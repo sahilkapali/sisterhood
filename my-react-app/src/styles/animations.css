@@ -33,7 +33,7 @@
 
   .product-card-3d:hover {
     transform: translateY(-3px);
-    border-color: var(--color-gold);
+    border-color: var(--color-gold, #d7ae68);
   }
 
   .drawer-backdrop,
@@ -56,9 +56,17 @@
 
 @layer overrides {
   @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
+    .ml-fade-up,
+    .ml-fade-in,
+    .product-card-3d,
+    .drawer-backdrop,
+    .modal-backdrop,
+    .search-overlay-backdrop,
+    .mobile-nav-backdrop,
+    .side-drawer,
+    .quickview-modal,
+    .mobile-nav-panel,
+    .maison-toast {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;

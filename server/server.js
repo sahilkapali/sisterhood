@@ -90,14 +90,14 @@ const globalApiLimiter = rateLimit({
   },
 });
 
-const authLimiter = rateLimit({
+const credentialLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 25,
+  max: 15,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
     success: false,
-    message: "Too many authentication attempts. Please try again in 15 minutes.",
+    message: "Too many login or registration attempts. Please try again in 15 minutes.",
   },
 });
 
@@ -117,8 +117,12 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+// Strict rate limit only on login and register; /auth/me stays on globalApiLimiter
+app.use("/api/auth/login", credentialLimiter);
+app.use("/api/auth/register", credentialLimiter);
+
 // API routes
-app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/auth", authRoutes);
 
 app.use("/api/products", productRoutes);
 
@@ -140,7 +144,7 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   console.error("Server error:", err);
 
-  const statusCode = err.status || 500;
+  const statusCode = err.status || err.statusCode || 500;
 
   res.status(statusCode).json({
     success: false,

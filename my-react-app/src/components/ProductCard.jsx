@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Heart, Eye, ShoppingBag } from "lucide-react";
 import { formatNpr } from "../utils/formatPrice.js";
@@ -21,15 +21,38 @@ export default function ProductCard({
     () => shades[0]?.name || ""
   );
 
+  useEffect(() => {
+    if (shades.length === 0) {
+      setSelectedShade("");
+      return;
+    }
+    if (!shades.some((s) => s.name === selectedShade)) {
+      setSelectedShade(shades[0].name);
+    }
+  }, [shades, selectedShade]);
+
   if (!product) return null;
 
-  const activeShadeObj = shades.find((s) => s.name === selectedShade);
-  const displayImage = activeShadeObj?.image || product.image || "";
+  const displayTitle = product.title || product.name || "Untitled Piece";
+  const displayPrice = product.priceNpr ?? product.price ?? 0;
+  const activeShadeObj =
+    shades.find((s) => s.name === selectedShade) || shades[0] || null;
+  const displayImage =
+    activeShadeObj?.image ||
+    product.image ||
+    (Array.isArray(product.images) ? product.images[0] : "") ||
+    "";
+
+  const variantOutOfStock =
+    typeof activeShadeObj?.stock === "number" && activeShadeObj.stock <= 0;
+  const isOutOfStock = product.inStock === false || variantOutOfStock;
 
   const handleQuickAdd = (e) => {
     e.stopPropagation();
+    if (isOutOfStock) return;
     onAddToBag?.(product, {
       size: resolveInitialSize(product),
+      colorName: selectedShade || undefined,
       shade: selectedShade || undefined,
       image: displayImage,
       quantity: 1,
@@ -45,13 +68,16 @@ export default function ProductCard({
       className="product-card-3d"
     >
       <div className="product-media-box">
-        {(product.isNew || product.isBestSeller) && (
+        {(product.isNew || product.isNewArrival || product.isBestSeller || isOutOfStock) && (
           <div className="product-badges">
-            {product.isNew && (
+            {(product.isNew || product.isNewArrival) && (
               <span className="badge-pill badge-new">New</span>
             )}
             {product.isBestSeller && (
-              <span className="badge-pill badge-bestseller">Best Seller</span>
+              <span className="badge-pill badge-bestseller">Signature</span>
+            )}
+            {isOutOfStock && (
+              <span className="badge-pill badge-soldout">Out of Stock</span>
             )}
           </div>
         )}
@@ -65,8 +91,8 @@ export default function ProductCard({
           }}
           aria-label={
             isWishlisted
-              ? `Remove ${product.name} from wishlist`
-              : `Save ${product.name} to wishlist`
+              ? `Remove ${displayTitle} from wishlist`
+              : `Save ${displayTitle} to wishlist`
           }
           aria-pressed={Boolean(isWishlisted)}
         >
@@ -81,11 +107,11 @@ export default function ProductCard({
           type="button"
           className="product-image-trigger"
           onClick={() => onOpenProduct?.(product)}
-          aria-label={`View details for ${product.name}`}
+          aria-label={`View details for ${displayTitle}`}
         >
           <img
             src={displayImage}
-            alt={product.name}
+            alt={displayTitle}
             width={400}
             height={500}
             loading="lazy"
@@ -109,25 +135,24 @@ export default function ProductCard({
           <button
             type="button"
             className="card-action-btn primary"
+            disabled={isOutOfStock}
             onClick={handleQuickAdd}
           >
             <ShoppingBag size={14} aria-hidden="true" />
-            <span>Add to Bag</span>
+            <span>{isOutOfStock ? "Sold Out" : "Add to Bag"}</span>
           </button>
         </div>
       </div>
 
       <div className="product-card-body">
         <div className="product-meta-top">
-          <span>
-            {[product.category, product.gender].filter(Boolean).join(" • ")}
-          </span>
-          <span className="product-price">{formatNpr(product.price)}</span>
+          <span>{product.category || ""}</span>
+          <span className="product-price">{formatNpr(displayPrice)}</span>
         </div>
 
         <h3 className="product-title">
           <button type="button" onClick={() => onOpenProduct?.(product)}>
-            {product.name}
+            {displayTitle}
           </button>
         </h3>
 
@@ -135,7 +160,7 @@ export default function ProductCard({
           <div
             className="product-swatches"
             role="group"
-            aria-label={`Available shades for ${product.name}`}
+            aria-label={`Available shades for ${displayTitle}`}
           >
             {shades.map((shade) => {
               const active = selectedShade === shade.name;

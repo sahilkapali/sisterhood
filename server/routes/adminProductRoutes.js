@@ -8,17 +8,42 @@ const router = express.Router();
 
 router.use(protect, adminOnly);
 
-const ALLOWED_VARIANT_KEYS = [
-  "sku",
-  "size",
-  "color",
-  "colorName",
-  "priceNpr",
-  "stock",
-  "image",
-];
+const CATEGORIES = new Set(["Women", "Men", "Accessories", "Footwear"]);
+const PLACEHOLDER_IMAGE = "/images/placeholder-piece.jpg";
+const ALLOWED_VARIANT_KEYS = ["colorName", "hex", "image", "stock"];
 
-function sanitizeVariants(rawVariants, fallbackVariants = [], fallbackImage = "") {
+function slugifyTitle(input) {
+  return String(input || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function normalizeHex(rawHex, fallback = "#d7ae68") {
+  const value = typeof rawHex === "string" ? rawHex.trim() : "";
+  if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value)) {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeImages(rawImages, fallbackImage = PLACEHOLDER_IMAGE) {
+  if (!Array.isArray(rawImages)) return [];
+  const cleaned = rawImages
+    .map((img) => (typeof img === "string" ? img.trim() : ""))
+    .filter(Boolean);
+  return cleaned.length > 0 ? cleaned : [fallbackImage];
+}
+
+function sanitizeSizes(rawSizes) {
+  if (!Array.isArray(rawSizes)) return [];
+  return rawSizes
+    .map((s) => (typeof s === "string" ? s.trim() : ""))
+    .filter(Boolean);
+}
+
+function sanitizeVariants(rawVariants, fallbackVariants = [], fallbackImage = PLACEHOLDER_IMAGE) {
   if (!Array.isArray(rawVariants) || rawVariants.length === 0) {
     return null;
   }
@@ -32,34 +57,38 @@ function sanitizeVariants(rawVariants, fallbackVariants = [], fallbackImage = ""
       }
     }
 
-    const priceNpr = Number(
-      clean.priceNpr ?? existing.priceNpr ?? 0
-    );
-    const stock = Number(clean.stock ?? existing.stock ?? 0);
-
-    if (!Number.isFinite(priceNpr) || priceNpr < 0) {
-      throw new Error(`Invalid priceNpr on variant ${idx}`);
+    const colorName = String(
+      clean.colorName ?? existing.colorName ?? ""
+    ).trim();
+    if (!colorName) {
+      throw new Error(`Invalid colorName on variant ${idx}`);
     }
-    if (!Number.isInteger(stock) || stock < 0) {
+
+    const rawStock = clean.stock !== undefined ? Number(clean.stock) : Number(existing.stock ?? 0);
+    if (!Number.isFinite(rawStock) || !Number.isInteger(rawStock) || rawStock < 0) {
       throw new Error(`Invalid stock on variant ${idx}`);
     }
 
-    const colorName = String(
-      clean.colorName ?? existing.colorName ?? clean.color ?? existing.color ?? "Default"
-    ).trim();
+    const hex = normalizeHex(clean.hex, normalizeHex(existing.hex, "#d7ae68"));
+    const image = String(
+      clean.image ?? existing.image ?? fallbackImage ?? PLACEHOLDER_IMAGE
+    ).trim() || PLACEHOLDER_IMAGE;
 
     return {
-      sku: String(clean.sku ?? existing.sku ?? `VAR-${idx + 1}`).trim(),
-      size: String(clean.size ?? existing.size ?? "Standard").trim(),
-      color: String(clean.color ?? existing.color ?? colorName).trim(),
       colorName,
-      priceNpr,
-      stock,
-      image: String(
-        clean.image ?? existing.image ?? fallbackImage ?? ""
-      ).trim(),
+      hex,
+      image,
+      stock: rawStock,
     };
   });
+}
+
+function normalizePriceNpr(rawPrice) {
+  const value = Number(rawPrice);
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < 100) {
+    throw new Error("Invalid priceNpr: must be an integer >= 100");
+  }
+  return value;
 }
 
 // GET /api/admin/products
@@ -75,24 +104,67 @@ router.get("/products", async (req, res, next) => {
 // POST /api/admin/products
 router.post("/products", async (req, res, next) => {
   try {
-    const payload = { ...req.body };
-    if (payload.priceNpr !== undefined) {
-      payload.priceNpr = Number(payload.priceNpr);
+    const body = req.body || {};
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      return res.status(400).json({ success: false, message: "title is required." });
     }
 
-    if (typeof payload.isActive === "boolean" && payload.archived === undefined) {
-      payload.archived = !payload.isActive;
-    } else if (typeof payload.archived === "boolean" && payload.isActive === undefined) {
-      payload.isActive = !payload.archived;
+    const category = typeof body.category === "string" ? body.category.trim() : "";
+    if (!CATEGORIES.has(category)) {
+      return res.status(400).json({
+        success: false,
+        message: "category must be one of Women, Men, Accessories, Footwear.",
+      });
     }
 
-    if (Array.isArray(payload.variants) && payload.variants.length > 0) {
-      payload.variants = sanitizeVariants(payload.variants, [], payload.images?.[0] || "");
-      const totalStock = payload.variants.reduce((sum, v) => sum + v.stock, 0);
-      if (payload.inStock === undefined) {
-        payload.inStock = totalStock > 0;
-      }
+    const slug = slugifyTitle(body.slug || title);
+    if (!slug) {
+      return res.status(400).json({ success: false, message: "Valid slug or title is required." });
     }
+
+    const priceNpr = normalizePriceNpr(body.priceNpr);
+    const images = sanitizeImages(body.images, PLACEHOLDER_IMAGE);
+    const primaryImage = images[0] || PLACEHOLDER_IMAGE;
+
+    let isActive = typeof body.isActive === "boolean" ? body.isActive : true;
+    let archived = typeof body.archived === "boolean" ? body.archived : !isActive;
+    if (typeof body.isActive === "boolean" && body.archived === undefined) {
+      archived = !body.isActive;
+    } else if (typeof body.archived === "boolean" && body.isActive === undefined) {
+      isActive = !body.archived;
+    }
+
+    let variants = [];
+    if (Array.isArray(body.variants) && body.variants.length > 0) {
+      variants = sanitizeVariants(body.variants, [], primaryImage);
+    }
+
+    const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
+    const inStock =
+      typeof body.inStock === "boolean"
+        ? body.inStock
+        : variants.length > 0
+          ? totalStock > 0
+          : true;
+
+    const payload = {
+      slug,
+      title,
+      subtitle: typeof body.subtitle === "string" ? body.subtitle.trim() : "",
+      category,
+      priceNpr,
+      description: typeof body.description === "string" ? body.description.trim() : "",
+      composition: typeof body.composition === "string" ? body.composition.trim() : "",
+      images,
+      sizes: sanitizeSizes(body.sizes),
+      variants,
+      isNewArrival: Boolean(body.isNewArrival),
+      isBestSeller: Boolean(body.isBestSeller),
+      inStock,
+      isActive,
+      archived,
+    };
 
     const product = await Product.create(payload);
     return res.status(201).json({ success: true, product });
@@ -126,43 +198,90 @@ router.patch("/products/:id", async (req, res, next) => {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    const allowedFields = [
-      "title",
-      "subtitle",
-      "category",
-      "priceNpr",
-      "description",
-      "composition",
-      "images",
-      "sizes",
-      "variants",
-      "isNewArrival",
-      "isBestSeller",
-      "inStock",
-      "isActive",
-      "archived",
-    ];
-
+    const body = req.body || {};
     const updates = {};
-    for (const key of allowedFields) {
-      if (req.body?.[key] === undefined) continue;
-      if (key === "variants") continue;
-      updates[key] = key === "priceNpr" ? Number(req.body[key]) : req.body[key];
+
+    if (body.slug !== undefined) {
+      const slug = slugifyTitle(body.slug);
+      if (!slug) {
+        return res.status(400).json({ success: false, message: "Invalid slug." });
+      }
+      updates.slug = slug;
     }
 
-    if (typeof updates.isActive === "boolean" && updates.archived === undefined) {
-      updates.archived = !updates.isActive;
-    } else if (typeof updates.archived === "boolean" && updates.isActive === undefined) {
-      updates.isActive = !updates.archived;
+    if (body.title !== undefined) {
+      const title = String(body.title).trim();
+      if (!title) {
+        return res.status(400).json({ success: false, message: "title cannot be empty." });
+      }
+      updates.title = title;
     }
 
-    if (req.body?.variants !== undefined) {
+    if (body.subtitle !== undefined) {
+      updates.subtitle = String(body.subtitle).trim();
+    }
+
+    if (body.category !== undefined) {
+      const category = String(body.category).trim();
+      if (!CATEGORIES.has(category)) {
+        return res.status(400).json({
+          success: false,
+          message: "category must be one of Women, Men, Accessories, Footwear.",
+        });
+      }
+      updates.category = category;
+    }
+
+    if (body.priceNpr !== undefined) {
+      updates.priceNpr = normalizePriceNpr(body.priceNpr);
+    }
+
+    if (body.description !== undefined) {
+      updates.description = String(body.description).trim();
+    }
+
+    if (body.composition !== undefined) {
+      updates.composition = String(body.composition).trim();
+    }
+
+    if (body.images !== undefined) {
+      updates.images = sanitizeImages(body.images, PLACEHOLDER_IMAGE);
+    }
+
+    if (body.sizes !== undefined) {
+      updates.sizes = sanitizeSizes(body.sizes);
+    }
+
+    if (typeof body.isNewArrival === "boolean") {
+      updates.isNewArrival = body.isNewArrival;
+    }
+
+    if (typeof body.isBestSeller === "boolean") {
+      updates.isBestSeller = body.isBestSeller;
+    }
+
+    if (typeof body.inStock === "boolean") {
+      updates.inStock = body.inStock;
+    }
+
+    if (typeof body.isActive === "boolean" && body.archived === undefined) {
+      updates.isActive = body.isActive;
+      updates.archived = !body.isActive;
+    } else if (typeof body.archived === "boolean" && body.isActive === undefined) {
+      updates.archived = body.archived;
+      updates.isActive = !body.archived;
+    } else {
+      if (typeof body.isActive === "boolean") updates.isActive = body.isActive;
+      if (typeof body.archived === "boolean") updates.archived = body.archived;
+    }
+
+    if (body.variants !== undefined) {
       const fallbackImage =
         (Array.isArray(updates.images) && updates.images[0]) ||
         (Array.isArray(existingProduct.images) && existingProduct.images[0]) ||
-        "";
+        PLACEHOLDER_IMAGE;
       const sanitized = sanitizeVariants(
-        req.body.variants,
+        body.variants,
         existingProduct.variants || [],
         fallbackImage
       );
@@ -173,8 +292,8 @@ router.patch("/products/:id", async (req, res, next) => {
         });
       }
       updates.variants = sanitized;
-      const totalStock = sanitized.reduce((sum, v) => sum + v.stock, 0);
       if (updates.inStock === undefined) {
+        const totalStock = sanitized.reduce((sum, v) => sum + v.stock, 0);
         updates.inStock = totalStock > 0;
       }
     }
@@ -186,6 +305,12 @@ router.patch("/products/:id", async (req, res, next) => {
 
     return res.status(200).json({ success: true, product });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "A product with this slug already exists.",
+      });
+    }
     if (err?.name === "ValidationError") {
       return res.status(400).json({ success: false, message: err.message });
     }

@@ -27,11 +27,16 @@ import AuthModal from "./components/AuthModal.jsx";
 import Footer from "./components/Footer.jsx";
 
 import { useProducts } from "./hooks/useProduct.js";
-import { useCart } from "./hooks/useCart.js";
+import { useCart } from "./context/CartContext.jsx";
 import { useWishlist } from "./hooks/useWishlist.js";
-import { useAuth } from "./hooks/useAuth.js";
+import { useAuth } from "./context/AuthContext.jsx";
 
-import { apiRequest } from "./utils/api.js";
+import {
+  apiRequest,
+  getAuthToken,
+  getOrCreateIdempotencyKey,
+  clearIdempotencyKey,
+} from "./utils/api.js";
 
 const VALID_FILTERS = [
   "All",
@@ -45,13 +50,14 @@ const VALID_FILTERS = [
 function normalizeFilterValue(candidate = "All") {
   if (!candidate) return "All";
 
+  const trimmed = String(candidate).trim();
+  if (trimmed.toLowerCase() === "heritage") return "Footwear";
+
   const matched = VALID_FILTERS.find(
-    (filter) =>
-      filter.toLowerCase() ===
-      String(candidate).trim().toLowerCase()
+    (filter) => filter.toLowerCase() === trimmed.toLowerCase()
   );
 
-  return matched || String(candidate).trim() || "All";
+  return matched || trimmed || "All";
 }
 
 function parseHashRoute(hashStr = "") {
@@ -172,20 +178,12 @@ export default function App() {
     []
   );
 
-  const [activeView, setActiveView] = useState(
-    initialState.view
-  );
-
+  const [activeView, setActiveView] = useState(initialState.view);
   const [adminSection, setAdminSection] = useState(
     initialState.adminSection || "orders"
   );
-
-  const [activeFilter, setActiveFilter] = useState(
-    initialState.filter
-  );
-
+  const [activeFilter, setActiveFilter] = useState(initialState.filter);
   const [selectedProduct, setSelectedProduct] = useState(null);
-
   const [quickViewProduct, setQuickViewProduct] = useState(null);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -197,19 +195,11 @@ export default function App() {
 
   const [pendingScroll, setPendingScroll] = useState(() => {
     if (initialState.sectionId) {
-      return {
-        id: initialState.sectionId,
-        behavior: "auto",
-      };
+      return { id: initialState.sectionId, behavior: "auto" };
     }
-
     if (initialState.scrollTop) {
-      return {
-        topOnly: true,
-        behavior: "auto",
-      };
+      return { topOnly: true, behavior: "auto" };
     }
-
     return null;
   });
 
@@ -236,7 +226,7 @@ export default function App() {
   // Inline edits keyed by product _id: { priceNpr, stock }
   const [productDrafts, setProductDrafts] = useState({});
 
-  // Create-product form state
+  // Create-product form state (strictly contract categories + NPR >= 100)
   const [newProductForm, setNewProductForm] = useState({
     title: "",
     slug: "",
@@ -269,13 +259,9 @@ export default function App() {
     setToastMessage(message);
   }, []);
 
-  // Reconcile role from /api/auth/me whenever auth.user changes or admin opens.
+  // Reconcile role from /api/auth/me using the canonical sisterhood_jwt token.
   const verifyRoleFromServer = useCallback(async () => {
-    const token =
-      typeof window !== "undefined"
-        ? localStorage.getItem("token") ||
-          localStorage.getItem("sisterhood_token")
-        : null;
+    const token = getAuthToken();
 
     if (!auth.user && !token) {
       setVerifiedUser(null);
@@ -293,7 +279,6 @@ export default function App() {
       setVerifiedUser(auth.user || null);
       return auth.user || null;
     } catch {
-      // If /api/auth/me is unavailable, fall back to current session user.
       setVerifiedUser(auth.user || null);
       return auth.user || null;
     } finally {
@@ -415,11 +400,7 @@ export default function App() {
   useEffect(() => {
     if (!toastMessage) return;
 
-    const timer = setTimeout(
-      () => setToastMessage(null),
-      3200
-    );
-
+    const timer = setTimeout(() => setToastMessage(null), 3200);
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
@@ -434,7 +415,6 @@ export default function App() {
           ? "auto"
           : pendingScroll.behavior || "smooth",
       });
-
       setPendingScroll(null);
       return;
     }
@@ -443,14 +423,12 @@ export default function App() {
 
     let cancelled = false;
     let attempts = 0;
-
     const maxAttempts = 20;
 
     const tryScroll = () => {
       if (cancelled) return;
 
       const element = document.getElementById(pendingScroll.id);
-
       if (element) {
         const headerOffset = 76;
         const position =
@@ -468,7 +446,6 @@ export default function App() {
       }
 
       attempts += 1;
-
       if (attempts < maxAttempts) {
         requestAnimationFrame(tryScroll);
       } else {
@@ -477,7 +454,6 @@ export default function App() {
     };
 
     const rafId = requestAnimationFrame(tryScroll);
-
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
@@ -514,7 +490,6 @@ export default function App() {
           setActiveView("product");
           setPendingScroll({ topOnly: true, behavior: "smooth" });
         }
-
         return;
       }
 
@@ -525,7 +500,6 @@ export default function App() {
       }
 
       setActiveView("home");
-
       if (parsed.sectionId) {
         setPendingScroll({ id: parsed.sectionId, behavior: "smooth" });
       } else {
@@ -619,7 +593,6 @@ export default function App() {
         } else {
           setPendingScroll({ topOnly: true, behavior: "smooth" });
         }
-
         return;
       }
 
@@ -696,19 +669,22 @@ export default function App() {
       const draft = productDrafts[product._id];
       if (!draft) return;
 
-      const nextPrice = Number(draft.priceNpr);
+      const nextPrice = Math.round(Number(draft.priceNpr));
       const nextStock = Math.max(0, Math.floor(Number(draft.stock) || 0));
 
-      if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
-        triggerToast("Enter a valid NPR price greater than 0.");
+      if (!Number.isFinite(nextPrice) || nextPrice < 100) {
+        triggerToast("Enter a valid NPR price of at least Rs. 100.");
         return;
       }
 
-      const updatedVariants = Array.isArray(product.variants) && product.variants.length > 0
-        ? product.variants.map((v, idx) =>
-            idx === 0 ? { ...v, stock: nextStock } : v
-          )
-        : [{ colorName: "Standard", stock: nextStock, image: product.images?.[0] || "" }];
+      const fallbackImg =
+        product.variants?.[0]?.image || product.images?.[0] || "";
+      const updatedVariants =
+        Array.isArray(product.variants) && product.variants.length > 0
+          ? product.variants.map((v, idx) =>
+              idx === 0 ? { ...v, stock: nextStock } : v
+            )
+          : [{ colorName: "Standard", hex: "#d7ae68", stock: nextStock, image: fallbackImg }];
 
       try {
         await apiRequest(`/admin/products/${product._id}`, {
@@ -731,18 +707,21 @@ export default function App() {
   const handleCreateProduct = useCallback(
     async (e) => {
       e.preventDefault();
-      const priceNpr = Number(newProductForm.priceNpr);
-      const stock = Math.max(0, Math.floor(Number(newProductForm.variantStock) || 0));
+      const priceNpr = Math.round(Number(newProductForm.priceNpr));
+      const stock = Math.max(
+        0,
+        Math.floor(Number(newProductForm.variantStock) || 0)
+      );
       const cleanTitle = newProductForm.title.trim();
       const cleanSlug =
-        newProductForm.slug.trim() ||
+        newProductForm.slug.trim().toLowerCase() ||
         cleanTitle
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-|-$/g, "");
 
-      if (!cleanTitle || !cleanSlug || !Number.isFinite(priceNpr) || priceNpr <= 0) {
-        triggerToast("Title, slug, and valid NPR price are required.");
+      if (!cleanTitle || !cleanSlug || !Number.isFinite(priceNpr) || priceNpr < 100) {
+        triggerToast("Title, slug, and NPR price (minimum 100) are required.");
         return;
       }
 
@@ -761,6 +740,7 @@ export default function App() {
             variants: [
               {
                 colorName: newProductForm.colorName.trim() || "Standard",
+                hex: "#d7ae68",
                 stock,
                 image: img,
               },
@@ -787,31 +767,35 @@ export default function App() {
     [newProductForm, loadAdminData, triggerToast]
   );
 
-  // Submit orders to the backend.
+  // Submit orders to the backend with idempotency key and COD-only guard.
   const finalizeOrder = useCallback(
     async (draftOrder) => {
       if (!draftOrder || cart.items.length === 0) return;
 
+      const requestedMethod = draftOrder.paymentMethod || "cod";
+      if (requestedMethod !== "cod") {
+        triggerToast(
+          "Only Cash on Delivery (COD) is supported right now."
+        );
+        return;
+      }
+
       try {
+        const idempotencyKey = getOrCreateIdempotencyKey("checkout");
         const payload = {
-          items: cart.items.map((item) => ({
-            productId: item.productId || item._id || undefined,
-            slug: item.slug || item.id,
-            title: item.name || item.title,
-            colorName: item.shade || item.color || item.colorName || "",
-            size: item.size || "M",
-            quantity: Math.max(1, Number(item.quantity) || 1),
-          })),
+          items: cart.getOrderPayloadItems(),
           deliveryZone:
             draftOrder.deliveryZone ||
             (draftOrder.zone === "outside"
               ? "outside_valley"
               : "kathmandu_valley"),
-          paymentMethod: draftOrder.paymentMethod || "cod",
+          paymentMethod: "cod",
+          idempotencyKey,
           shippingAddress: {
             fullName: draftOrder.customerName,
             phone: draftOrder.phone,
-            city: draftOrder.district,
+            district: draftOrder.district || "",
+            city: draftOrder.district || draftOrder.city || "Kathmandu",
             addressLine: draftOrder.address,
           },
         };
@@ -822,6 +806,7 @@ export default function App() {
         });
 
         const orderNumber = response?.order?.orderNumber || "SH-CONFIRMED";
+        clearIdempotencyKey("checkout");
         setPendingCheckout(null);
         cart.clearCart();
         setIsCartOpen(false);
@@ -849,7 +834,10 @@ export default function App() {
         const user =
           mode === "register"
             ? await auth.register(payload)
-            : await auth.login(payload);
+            : await auth.login(
+                payload?.email,
+                payload?.password
+              );
 
         const freshUser = (await verifyRoleFromServer()) || user;
         const requireForAdmin = authModal.requireForAdmin;
@@ -1035,11 +1023,10 @@ export default function App() {
                       <option value="Men">Men</option>
                       <option value="Accessories">Accessories</option>
                       <option value="Footwear">Footwear</option>
-                      <option value="Signature">Signature</option>
                     </select>
                     <input
                       type="number"
-                      min="1"
+                      min="100"
                       placeholder="Price NPR"
                       value={newProductForm.priceNpr}
                       onChange={(e) =>
@@ -1104,7 +1091,7 @@ export default function App() {
                           </span>
                           <input
                             type="number"
-                            min="1"
+                            min="100"
                             value={draft.priceNpr}
                             onChange={(e) =>
                               setProductDrafts((prev) => ({
@@ -1385,15 +1372,16 @@ export default function App() {
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cart.items}
-        subtotal={cart.subtotal}
+        subtotal={cart.subtotalNpr}
         user={effectiveUser}
         onRequireAuth={handleRequireAuthForOrder}
         onUpdateQuantity={cart.updateQuantity}
         onRemoveItem={cart.removeItem}
         onClearCart={cart.clearCart}
-        onOrderConfirmed={(orderNumber) =>
-          triggerToast(`Sisterhood Atelier Order ${orderNumber} placed`)
-        }
+        onOrderConfirmed={(orderNumber) => {
+          clearIdempotencyKey("checkout");
+          triggerToast(`Sisterhood Atelier Order ${orderNumber} placed`);
+        }}
       />
 
       <WishlistDrawer

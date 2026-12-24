@@ -39,6 +39,7 @@ export default function Navbar({
   const mobileCloseRef = useRef(null);
   const mobileTriggerRef = useRef(null);
   const manualLockUntilRef = useRef(0);
+  const wasMobileOpenRef = useRef(false);
 
   const currentView = activeView ?? view ?? "home";
   const firstName = user?.name?.trim()?.split(/\s+/)[0] || "";
@@ -110,8 +111,15 @@ export default function Navbar({
   }, [currentView]);
 
   useEffect(() => {
-    if (!mobileOpen) return;
+    if (!mobileOpen) {
+      if (wasMobileOpenRef.current) {
+        wasMobileOpenRef.current = false;
+        mobileTriggerRef.current?.focus();
+      }
+      return;
+    }
 
+    wasMobileOpenRef.current = true;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -152,7 +160,6 @@ export default function Navbar({
       clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
-      mobileTriggerRef.current?.focus();
     };
   }, [mobileOpen]);
 
@@ -181,6 +188,9 @@ export default function Navbar({
       onNavigate?.("about");
     }
   };
+
+  const safeCartCount = Math.max(0, Number(cartCount) || 0);
+  const safeWishlistCount = Math.max(0, Number(wishlistCount) || 0);
 
   return (
     <>
@@ -219,8 +229,8 @@ export default function Navbar({
                 type="button"
                 className="nav-auth-btn is-authenticated"
                 onClick={() => onLogout?.()}
-                aria-label={`Logout ${user.name}`}
-                title={`Logged in as ${user.name} — Click to logout`}
+                aria-label={`Logout ${user.name || "Account"}`}
+                title={`Logged in as ${user.name || "Account"} — Click to logout`}
               >
                 <span className="nav-auth-icon-wrap" aria-hidden="true">
                   <User size={15} className="nav-auth-icon" />
@@ -286,15 +296,15 @@ export default function Navbar({
               className="icon-nav-btn"
               onClick={() => onOpenWishlist?.()}
               aria-label={
-                wishlistCount > 0
-                  ? `Open wishlist (${wishlistCount} saved)`
+                safeWishlistCount > 0
+                  ? `Open wishlist (${safeWishlistCount} saved)`
                   : "Open wishlist"
               }
               title="Wishlist"
             >
               <Heart size={17} aria-hidden="true" />
-              {wishlistCount > 0 && (
-                <span className="nav-badge-count">{wishlistCount}</span>
+              {safeWishlistCount > 0 && (
+                <span className="nav-badge-count">{safeWishlistCount}</span>
               )}
             </button>
 
@@ -303,15 +313,15 @@ export default function Navbar({
               className="nav-bag-btn"
               onClick={() => onOpenCart?.()}
               aria-label={
-                cartCount > 0
-                  ? `Open shopping bag (${cartCount} items)`
+                safeCartCount > 0
+                  ? `Open shopping bag (${safeCartCount} items)`
                   : "Open shopping bag"
               }
             >
               <ShoppingBag size={16} aria-hidden="true" />
               <span className="nav-bag-label">Bag</span>
-              {cartCount > 0 && (
-                <span className="nav-bag-count">{cartCount}</span>
+              {safeCartCount > 0 && (
+                <span className="nav-bag-count">{safeCartCount}</span>
               )}
             </button>
 
@@ -453,7 +463,7 @@ export default function Navbar({
                   onOpenWishlist?.();
                 }}
               >
-                <Heart size={15} aria-hidden="true" /> Wishlist ({wishlistCount})
+                <Heart size={15} aria-hidden="true" /> Wishlist ({safeWishlistCount})
               </button>
               <button
                 type="button"
@@ -464,7 +474,7 @@ export default function Navbar({
                 }}
               >
                 <ShoppingBag size={15} aria-hidden="true" /> Atelier Bag (
-                {cartCount})
+                {safeCartCount})
               </button>
             </div>
           </aside>

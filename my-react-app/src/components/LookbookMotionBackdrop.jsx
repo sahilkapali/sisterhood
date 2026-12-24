@@ -103,7 +103,7 @@ export default function LookbookMotionBackdrop({
               alt=""
               loading={idx === 0 ? "eager" : "lazy"}
               decoding="async"
-              fetchpriority={idx === 0 ? "high" : "auto"}
+              fetchPriority={idx === 0 ? "high" : "auto"}
               onError={() => handleImageError(src)}
               style={{
                 position: "absolute",

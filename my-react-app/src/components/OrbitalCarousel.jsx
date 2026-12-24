@@ -5,6 +5,19 @@ import { PRODUCTS } from "../data/products.js";
 import { formatNpr } from "../utils/formatPrice.js";
 import LookbookMotionBackdrop from "./LookbookMotionBackdrop.jsx";
 
+function getItemImage(item) {
+  if (!item) return "";
+  return item.image || (Array.isArray(item.images) ? item.images[0] : "") || "";
+}
+
+function getItemTitle(item) {
+  return item?.title || item?.name || "Piece";
+}
+
+function getItemPriceNpr(item) {
+  return item?.priceNpr ?? item?.price ?? 0;
+}
+
 export default function OrbitalCarousel({
   products = [],
   onQuickView,
@@ -17,7 +30,15 @@ export default function OrbitalCarousel({
   const lookbookItems = useMemo(() => {
     const source =
       Array.isArray(products) && products.length > 0 ? products : PRODUCTS;
-    return source.filter((item) => item && item.image).slice(0, 8);
+    return source
+      .filter(
+        (item) =>
+          item &&
+          item.isActive !== false &&
+          item.archived !== true &&
+          Boolean(getItemImage(item))
+      )
+      .slice(0, 8);
   }, [products]);
 
   const [angle, setAngle] = useState(0);
@@ -37,7 +58,7 @@ export default function OrbitalCarousel({
   const activeIndex = useMemo(() => {
     if (lookbookItems.length === 0) return 0;
     const step = 360 / lookbookItems.length;
-    const normalized = (((-angle % 360) + 360) % 360);
+    const normalized = ((-angle % 360) + 360) % 360;
     return Math.round(normalized / step) % lookbookItems.length;
   }, [angle, lookbookItems.length]);
 
@@ -139,6 +160,9 @@ export default function OrbitalCarousel({
   };
 
   const centerLook = lookbookItems[activeIndex] || lookbookItems[0];
+  const centerTitle = getItemTitle(centerLook);
+  const centerImage = getItemImage(centerLook);
+  const centerSubtitle = centerLook?.subtitle || centerLook?.heritageSubtitle;
 
   return (
     <section
@@ -221,10 +245,14 @@ export default function OrbitalCarousel({
                 const isActive = index === activeIndex;
                 const worldRad = ((itemAngle + angle) * Math.PI) / 180;
                 const depthScale = 0.94 + 0.1 * ((Math.cos(worldRad) + 1) / 2);
+                const itemKey =
+                  product.id || product.slug || product.productId || index;
+                const itemTitle = getItemTitle(product);
+                const itemImage = getItemImage(product);
 
                 return (
                   <button
-                    key={product.id}
+                    key={itemKey}
                     type="button"
                     aria-pressed={isActive}
                     className={`lookbook-360-card ${isActive ? "is-selected" : ""}`}
@@ -232,17 +260,18 @@ export default function OrbitalCarousel({
                       transform: `translate(-50%, -50%) rotate(${itemAngle}deg) translateY(calc(var(--orbit-radius) * -1)) rotate(${-itemAngle - angle}deg) scale(${depthScale.toFixed(3)})`,
                     }}
                     onClick={() => handleSelectAndPopDetails(product, index)}
-                    aria-label={`Quick view ${product.name}`}
+                    aria-label={`Quick view ${itemTitle}`}
                   >
                     <img
-                      src={product.image}
-                      alt={product.name}
+                      src={itemImage}
+                      alt={itemTitle}
                       draggable="false"
                       loading="eager"
                       fetchPriority={index < 4 ? "high" : "auto"}
                     />
                     <span className="lookbook-360-card-label">
-                      0{index + 1} • {formatNpr(product.price)}
+                      {String(index + 1).padStart(2, "0")} •{" "}
+                      {formatNpr(getItemPriceNpr(product))}
                     </span>
                   </button>
                 );
@@ -254,11 +283,13 @@ export default function OrbitalCarousel({
                 type="button"
                 className="lookbook-360-center-model"
                 onClick={() => handleSelectAndPopDetails(centerLook, activeIndex)}
-                aria-label={`Quick view ${centerLook.name}`}
+                aria-label={`Quick view ${centerTitle}`}
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
-                    key={centerLook.id}
+                    key={
+                      centerLook.id || centerLook.slug || centerLook.productId
+                    }
                     initial={
                       prefersReducedMotion
                         ? { opacity: 0 }
@@ -281,14 +312,14 @@ export default function OrbitalCarousel({
                     }}
                   >
                     <img
-                      src={centerLook.image}
-                      alt={centerLook.name}
+                      src={centerImage}
+                      alt={centerTitle}
                       draggable="false"
                       loading="eager"
                       fetchPriority="high"
                     />
                     <div className="lookbook-center-caption">
-                      {centerLook.heritageSubtitle && (
+                      {centerSubtitle && (
                         <span
                           style={{
                             fontSize: "0.54rem",
@@ -302,15 +333,15 @@ export default function OrbitalCarousel({
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {centerLook.heritageSubtitle}
+                          {centerSubtitle}
                         </span>
                       )}
                       <span className="lookbook-center-name">
-                        {centerLook.name}
+                        {centerTitle}
                       </span>
                       <span className="lookbook-center-cta">
                         <Eye size={12} aria-hidden="true" />
-                        <span>{formatNpr(centerLook.price)}</span>
+                        <span>{formatNpr(getItemPriceNpr(centerLook))}</span>
                       </span>
                     </div>
                   </motion.div>

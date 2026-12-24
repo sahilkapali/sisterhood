@@ -7,12 +7,6 @@ import { protect } from "../middleware/auth.js";
 
 const router = express.Router();
 
-const ALLOWED_PAYMENT_METHODS = new Set([
-  "cod",
-  "esewa_sandbox",
-  "khalti_sandbox",
-]);
-
 const KATHMANDU_VALLEY_DISTRICTS = new Set([
   "kathmandu",
   "lalitpur",
@@ -48,21 +42,21 @@ function computeShippingNpr(zone, subtotalNpr) {
   return subtotalNpr >= 15000 ? 0 : 150;
 }
 
-async function restoreReservedStock(reserved) {
-  for (const r of reserved) {
-    try {
-      await Product.updateOne(
-        { _id: r.productId, "variants.colorName": r.colorName },
-        { $inc: { "variants.$.stock": r.qty } }
-      );
-    } catch {
-      // Best-effort rollback for already-decremented items
-    }
-  }
+async function syncProductStockFlag(productId, session) {
+  const doc = await Product.findById(productId).session(session).lean();
+  if (!doc) return;
+  const totalVariantStock = Array.isArray(doc.variants)
+    ? doc.variants.reduce((sum, v) => sum + Number(v?.stock || 0), 0)
+    : 0;
+  await Product.updateOne(
+    { _id: productId },
+    { $set: { inStock: totalVariantStock > 0 } },
+    { session }
+  );
 }
 
 router.post("/", protect, async (req, res, next) => {
-  const reserved = [];
+  const session = await mongoose.startSession();
 
   try {
     const {
@@ -73,31 +67,21 @@ router.post("/", protect, async (req, res, next) => {
       idempotencyKey,
     } = req.body || {};
 
+    if (paymentMethod !== "cod") {
+      return res.status(400).json({
+        message: "Only Cash on Delivery (cod) is currently supported. eSewa and Khalti are coming soon.",
+      });
+    }
+
     const cleanIdempotencyKey =
       typeof idempotencyKey === "string" && idempotencyKey.trim()
         ? idempotencyKey.trim()
         : undefined;
 
-    if (cleanIdempotencyKey) {
-      const existing = await Order.findOne({
-        idempotencyKey: cleanIdempotencyKey,
-        user: req.user._id,
-      });
-      if (existing) {
-        return res.status(200).json({ order: existing, deduplicated: true });
-      }
-    }
-
     if (!Array.isArray(items) || items.length === 0) {
       return res
         .status(400)
         .json({ message: "Order must include at least one item" });
-    }
-
-    if (!ALLOWED_PAYMENT_METHODS.has(paymentMethod)) {
-      return res
-        .status(400)
-        .json({ message: "Unsupported payment method" });
     }
 
     const {
@@ -109,62 +93,94 @@ router.post("/", protect, async (req, res, next) => {
     } = shippingAddress || {};
 
     if (
-      !fullName?.trim() ||
-      !phone?.trim() ||
-      !city?.trim() ||
-      !addressLine?.trim()
+      typeof fullName !== "string" ||
+      typeof phone !== "string" ||
+      typeof city !== "string" ||
+      typeof addressLine !== "string" ||
+      !fullName.trim() ||
+      !phone.trim() ||
+      !city.trim() ||
+      !addressLine.trim()
     ) {
       return res
         .status(400)
         .json({ message: "Complete shipping address is required" });
     }
 
-    const resolvedItems = [];
-    let subtotalNpr = 0;
+    let resultOrder = null;
+    let deduplicated = false;
 
-    for (const raw of items) {
-      const rawQty = Number(raw?.quantity);
-      if (!Number.isInteger(rawQty) || rawQty < 1) {
-        await restoreReservedStock(reserved);
-        return res
-          .status(400)
-          .json({ message: "Item quantity must be a positive integer" });
-      }
-      const qty = rawQty;
-
-      const rawIdentifier = raw?.productId ?? raw?.slug ?? raw?.id;
-      const idOrSlug =
-        typeof rawIdentifier === "string" ? rawIdentifier.trim() : "";
-
-      if (!idOrSlug) {
-        await restoreReservedStock(reserved);
-        return res
-          .status(400)
-          .json({ message: "Each order item must include a product slug or ID" });
+    await session.withTransaction(async () => {
+      if (cleanIdempotencyKey) {
+        const existing = await Order.findOne({
+          idempotencyKey: cleanIdempotencyKey,
+          user: req.user._id,
+        }).session(session);
+        if (existing) {
+          resultOrder = existing;
+          deduplicated = true;
+          return;
+        }
       }
 
-      const query = mongoose.Types.ObjectId.isValid(idOrSlug)
-        ? { $or: [{ _id: idOrSlug }, { slug: idOrSlug }] }
-        : { slug: idOrSlug };
+      const resolvedItems = [];
+      const touchedProductIds = new Set();
+      let subtotalNpr = 0;
 
-      const product = await Product.findOne(query);
-      if (!product) {
-        await restoreReservedStock(reserved);
-        return res
-          .status(400)
-          .json({ message: `Unknown product: ${idOrSlug}` });
-      }
+      for (const raw of items) {
+        const rawQty = Number(raw?.quantity);
+        if (!Number.isInteger(rawQty) || rawQty < 1) {
+          const err = new Error("Item quantity must be a positive integer");
+          err.statusCode = 400;
+          throw err;
+        }
+        const qty = rawQty;
 
-      const requestedColor =
-        typeof raw?.colorName === "string" ? raw.colorName.trim() : "";
-      const matchedVariant =
-        product.variants.find((v) => v.colorName === requestedColor) ||
-        product.variants[0];
+        const rawIdentifier = raw?.productId ?? raw?.slug ?? raw?.id;
+        const idOrSlug =
+          typeof rawIdentifier === "string" ? rawIdentifier.trim().toLowerCase() : "";
 
-      if (matchedVariant) {
+        if (!idOrSlug) {
+          const err = new Error("Each order item must include a product slug or ID");
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const query = mongoose.Types.ObjectId.isValid(idOrSlug)
+          ? { $or: [{ _id: idOrSlug }, { slug: idOrSlug }] }
+          : { slug: idOrSlug };
+
+        const product = await Product.findOne(query).session(session);
+        if (!product || product.isActive === false || product.archived === true) {
+          const err = new Error(`Product unavailable or archived: ${idOrSlug}`);
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const requestedColor =
+          typeof raw?.colorName === "string" ? raw.colorName.trim() : "";
+        const variants = Array.isArray(product.variants) ? product.variants : [];
+
+        if (variants.length === 0) {
+          const err = new Error(`No variants configured for ${product.title}`);
+          err.statusCode = 409;
+          throw err;
+        }
+
+        const matchedVariant = variants.find((v) => v.colorName === requestedColor);
+        if (!matchedVariant) {
+          const err = new Error(
+            `Unknown or missing color variant "${requestedColor}" for ${product.title}`
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+
         const updated = await Product.findOneAndUpdate(
           {
             _id: product._id,
+            isActive: { $ne: false },
+            archived: { $ne: true },
             variants: {
               $elemMatch: {
                 colorName: matchedVariant.colorName,
@@ -175,80 +191,89 @@ router.post("/", protect, async (req, res, next) => {
           {
             $inc: { "variants.$.stock": -qty },
           },
-          { new: true }
+          { new: true, session }
         );
 
         if (!updated) {
-          await restoreReservedStock(reserved);
-          return res.status(409).json({
-            message: `Insufficient stock for ${product.title} (${matchedVariant.colorName})`,
-          });
+          const err = new Error(
+            `Insufficient stock for ${product.title} (${matchedVariant.colorName})`
+          );
+          err.statusCode = 409;
+          throw err;
         }
 
-        reserved.push({
-          productId: product._id,
+        touchedProductIds.add(String(product._id));
+
+        const unitPriceNpr = Number(product.priceNpr);
+        subtotalNpr += unitPriceNpr * qty;
+
+        const allowedSizes = Array.isArray(product.sizes) ? product.sizes : [];
+        const requestedSize =
+          typeof raw?.size === "string" ? raw.size.trim() : "";
+        const resolvedSize =
+          allowedSizes.length > 0
+            ? allowedSizes.includes(requestedSize)
+              ? requestedSize
+              : allowedSizes[0]
+            : requestedSize || "M";
+
+        resolvedItems.push({
+          product: product._id,
+          slug: product.slug,
+          title: product.title,
           colorName: matchedVariant.colorName,
-          qty,
+          size: resolvedSize,
+          quantity: qty,
+          unitPriceNpr,
         });
       }
 
-      const unitPriceNpr = product.priceNpr;
-      subtotalNpr += unitPriceNpr * qty;
+      for (const productId of touchedProductIds) {
+        await syncProductStockFlag(productId, session);
+      }
 
-      resolvedItems.push({
-        product: product._id,
-        slug: product.slug,
-        title: product.title,
-        colorName: matchedVariant ? matchedVariant.colorName : requestedColor,
-        size:
-          typeof raw?.size === "string" && raw.size.trim()
-            ? raw.size.trim()
-            : "M",
-        quantity: qty,
-        unitPriceNpr,
-      });
-    }
+      const zone = resolveDeliveryZone(deliveryZone, district, city);
+      const shippingFeeNpr = computeShippingNpr(zone, subtotalNpr);
+      const totalNpr = subtotalNpr + shippingFeeNpr;
 
-    const zone = resolveDeliveryZone(deliveryZone, district, city);
-    const shippingFeeNpr = computeShippingNpr(zone, subtotalNpr);
-    const totalNpr = subtotalNpr + shippingFeeNpr;
+      const orderNumber = `SH-${crypto
+        .randomBytes(3)
+        .toString("hex")
+        .toUpperCase()}`;
 
-    const orderNumber = `SH-${crypto
-      .randomBytes(3)
-      .toString("hex")
-      .toUpperCase()}`;
+      const orderData = {
+        orderNumber,
+        user: req.user._id,
+        items: resolvedItems,
+        deliveryZone: zone,
+        subtotalNpr,
+        shippingFeeNpr,
+        totalNpr,
+        paymentMethod: "cod",
+        paymentStatus: "pending",
+        status: "placed",
+        shippingAddress: {
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          district: String(district || "").trim(),
+          city: city.trim(),
+          addressLine: addressLine.trim(),
+        },
+      };
 
-    const orderData = {
-      orderNumber,
-      user: req.user._id,
-      items: resolvedItems,
-      deliveryZone: zone,
-      subtotalNpr,
-      shippingFeeNpr,
-      totalNpr,
-      paymentMethod,
-      paymentStatus: "pending",
-      status: "placed",
-      shippingAddress: {
-        fullName: fullName.trim(),
-        phone: phone.trim(),
-        district: String(district || "").trim(),
-        city: city.trim(),
-        addressLine: addressLine.trim(),
-      },
-    };
+      if (cleanIdempotencyKey) {
+        orderData.idempotencyKey = cleanIdempotencyKey;
+      }
 
-    if (cleanIdempotencyKey) {
-      orderData.idempotencyKey = cleanIdempotencyKey;
-    }
+      const [created] = await Order.create([orderData], { session });
+      resultOrder = created;
+    });
 
-    const order = await Order.create(orderData);
-
-    return res.status(201).json({ order });
+    return res.status(deduplicated ? 200 : 201).json({
+      order: resultOrder,
+      deduplicated,
+    });
   } catch (err) {
-    if (reserved.length > 0) {
-      await restoreReservedStock(reserved);
-    }
     if (err?.code === 11000 && err?.keyPattern?.idempotencyKey) {
       const existing = await Order.findOne({
         idempotencyKey: req.body?.idempotencyKey,
@@ -258,7 +283,12 @@ router.post("/", protect, async (req, res, next) => {
         return res.status(200).json({ order: existing, deduplicated: true });
       }
     }
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     next(err);
+  } finally {
+    await session.endSession();
   }
 });
 
