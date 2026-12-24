@@ -7,6 +7,34 @@ import {
   resolveInitialSize,
 } from "../utils/productFitAndMedia.js";
 
+function safeShades(product) {
+  try {
+    const result = extractShades(product);
+    if (Array.isArray(result)) return result;
+  } catch {
+    // Fall back to raw variants if helper throws.
+  }
+
+  if (!Array.isArray(product?.variants)) return [];
+  return product.variants.map((variant, idx) => ({
+    id: variant?._id || variant?.id || idx,
+    name: variant?.colorName || variant?.name || `Edition ${idx + 1}`,
+    swatch: variant?.hex || variant?.color || "#d7ae68",
+    stock: typeof variant?.stock === "number" ? variant.stock : undefined,
+    image: variant?.image || "",
+  }));
+}
+
+function safeInitialSize(product) {
+  try {
+    const size = resolveInitialSize(product);
+    if (size) return size;
+  } catch {
+    // Fall back to standard size if helper throws.
+  }
+  return "M";
+}
+
 export default function ProductCard({
   product,
   onOpenProduct,
@@ -14,9 +42,10 @@ export default function ProductCard({
   onAddToBag,
   onToggleWishlist,
   isWishlisted = false,
+  showWishlist = true,
 }) {
   const prefersReducedMotion = useReducedMotion();
-  const shades = useMemo(() => extractShades(product), [product]);
+  const shades = useMemo(() => safeShades(product), [product]);
   const [selectedShade, setSelectedShade] = useState(
     () => shades[0]?.name || ""
   );
@@ -46,12 +75,13 @@ export default function ProductCard({
   const variantOutOfStock =
     typeof activeShadeObj?.stock === "number" && activeShadeObj.stock <= 0;
   const isOutOfStock = product.inStock === false || variantOutOfStock;
+  const canWishlist = showWishlist && typeof onToggleWishlist === "function";
 
   const handleQuickAdd = (e) => {
     e.stopPropagation();
     if (isOutOfStock) return;
     onAddToBag?.(product, {
-      size: resolveInitialSize(product),
+      size: safeInitialSize(product),
       colorName: selectedShade || undefined,
       shade: selectedShade || undefined,
       image: displayImage,
@@ -68,7 +98,10 @@ export default function ProductCard({
       className="product-card-3d"
     >
       <div className="product-media-box">
-        {(product.isNew || product.isNewArrival || product.isBestSeller || isOutOfStock) && (
+        {(product.isNew ||
+          product.isNewArrival ||
+          product.isBestSeller ||
+          isOutOfStock) && (
           <div className="product-badges">
             {(product.isNew || product.isNewArrival) && (
               <span className="badge-pill badge-new">New</span>
@@ -82,26 +115,28 @@ export default function ProductCard({
           </div>
         )}
 
-        <button
-          type="button"
-          className={`wishlist-float-btn ${isWishlisted ? "is-saved" : ""}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleWishlist?.(product);
-          }}
-          aria-label={
-            isWishlisted
-              ? `Remove ${displayTitle} from wishlist`
-              : `Save ${displayTitle} to wishlist`
-          }
-          aria-pressed={Boolean(isWishlisted)}
-        >
-          <Heart
-            size={15}
-            fill={isWishlisted ? "currentColor" : "none"}
-            aria-hidden="true"
-          />
-        </button>
+        {canWishlist && (
+          <button
+            type="button"
+            className={`wishlist-float-btn ${isWishlisted ? "is-saved" : ""}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleWishlist(product);
+            }}
+            aria-label={
+              isWishlisted
+                ? `Remove ${displayTitle} from wishlist`
+                : `Save ${displayTitle} to wishlist`
+            }
+            aria-pressed={Boolean(isWishlisted)}
+          >
+            <Heart
+              size={15}
+              fill={isWishlisted ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
+          </button>
+        )}
 
         <button
           type="button"
@@ -109,15 +144,17 @@ export default function ProductCard({
           onClick={() => onOpenProduct?.(product)}
           aria-label={`View details for ${displayTitle}`}
         >
-          <img
-            src={displayImage}
-            alt={displayTitle}
-            width={400}
-            height={500}
-            loading="lazy"
-            decoding="async"
-            className="img-cover"
-          />
+          {displayImage && (
+            <img
+              src={displayImage}
+              alt={displayTitle}
+              width={400}
+              height={500}
+              loading="lazy"
+              decoding="async"
+              className="img-cover"
+            />
+          )}
         </button>
 
         <div className="product-hover-bar">
@@ -162,11 +199,11 @@ export default function ProductCard({
             role="group"
             aria-label={`Available shades for ${displayTitle}`}
           >
-            {shades.map((shade) => {
+            {shades.map((shade, idx) => {
               const active = selectedShade === shade.name;
               return (
                 <button
-                  key={shade.id}
+                  key={shade.id ?? `${shade.name}-${idx}`}
                   type="button"
                   className={`swatch-dot ${active ? "is-active" : ""}`}
                   style={{

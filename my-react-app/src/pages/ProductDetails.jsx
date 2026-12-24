@@ -18,6 +18,71 @@ import {
 } from "../utils/productFitAndMedia.js";
 import LookbookMotionBackdrop from "../components/LookbookMotionBackdrop.jsx";
 
+const FALLBACK_SIZES = ["XS", "S", "M", "L", "XL"];
+
+function safeGallery(product) {
+  try {
+    const result = extractGallery(product);
+    if (Array.isArray(result) && result.length > 0) {
+      return result.filter(Boolean);
+    }
+  } catch {
+    // Fall through to safe product fields.
+  }
+
+  const candidates = [
+    product?.image,
+    ...(Array.isArray(product?.images) ? product.images : []),
+    ...(Array.isArray(product?.variants)
+      ? product.variants.map((v) => v?.image)
+      : []),
+  ].filter(Boolean);
+
+  return [...new Set(candidates)];
+}
+
+function safeShades(product) {
+  try {
+    const result = extractShades(product);
+    if (Array.isArray(result)) return result;
+  } catch {
+    // Fall through to variant mapping.
+  }
+
+  if (!Array.isArray(product?.variants)) return [];
+  return product.variants.map((variant, idx) => ({
+    id: variant?._id || variant?.id || idx,
+    name: variant?.colorName || variant?.name || `Edition ${idx + 1}`,
+    swatch: variant?.hex || variant?.color || "#211c19",
+    stock: typeof variant?.stock === "number" ? variant.stock : undefined,
+    image: variant?.image || "",
+  }));
+}
+
+function safeSizes(product) {
+  try {
+    const result = extractSizes(product);
+    if (Array.isArray(result) && result.length > 0) return result;
+  } catch {
+    // Fall through to fallback sizes.
+  }
+
+  if (Array.isArray(product?.sizes) && product.sizes.length > 0) {
+    return product.sizes;
+  }
+  return FALLBACK_SIZES;
+}
+
+function safeInitialSize(product, availableSizes) {
+  try {
+    const resolved = resolveInitialSize(product);
+    if (resolved) return resolved;
+  } catch {
+    // Fall through to first available size.
+  }
+  return availableSizes[0] || "M";
+}
+
 export default function ProductDetails({
   product,
   products = [],
@@ -27,12 +92,13 @@ export default function ProductDetails({
   onAddToBag,
   onToggleWishlist,
   isWishlisted,
+  isAdmin = false,
 }) {
   const prefersReducedMotion = useReducedMotion();
 
-  const galleryImages = useMemo(() => extractGallery(product), [product]);
-  const shades = useMemo(() => extractShades(product), [product]);
-  const sizes = useMemo(() => extractSizes(product), [product]);
+  const galleryImages = useMemo(() => safeGallery(product), [product]);
+  const shades = useMemo(() => safeShades(product), [product]);
+  const sizes = useMemo(() => safeSizes(product), [product]);
 
   const [selectedImage, setSelectedImage] = useState("");
   const [selectedShade, setSelectedShade] = useState("");
@@ -42,29 +108,33 @@ export default function ProductDetails({
     if (!product) return;
     setSelectedImage(galleryImages[0] || product.image || "");
     setSelectedShade(shades[0]?.name || "");
-    setSelectedSize(resolveInitialSize(product));
+    setSelectedSize(safeInitialSize(product, sizes));
     window.scrollTo({
       top: 0,
       behavior: prefersReducedMotion ? "auto" : "smooth",
     });
-  }, [product, galleryImages, shades, prefersReducedMotion]);
+  }, [product, galleryImages, shades, sizes, prefersReducedMotion]);
 
   const relatedProducts = useMemo(() => {
     if (Array.isArray(relatedProductsProp) && relatedProductsProp.length > 0) {
       return relatedProductsProp.slice(0, 4);
     }
     if (!product || !Array.isArray(products)) return [];
-    const currentKey = String(product.id || product.slug || product.productId);
-    const sameCategory = products.filter(
-      (item) =>
-        String(item.id || item.slug || item.productId) !== currentKey &&
-        item.category === product.category
+    const currentKey = String(
+      product.id || product.slug || product.productId || product._id || ""
     );
-    const fallback = products.filter(
-      (item) =>
-        String(item.id || item.slug || item.productId) !== currentKey &&
-        !sameCategory.includes(item)
-    );
+    const sameCategory = products.filter((item) => {
+      const itemKey = String(
+        item.id || item.slug || item.productId || item._id || ""
+      );
+      return itemKey !== currentKey && item.category === product.category;
+    });
+    const fallback = products.filter((item) => {
+      const itemKey = String(
+        item.id || item.slug || item.productId || item._id || ""
+      );
+      return itemKey !== currentKey && !sameCategory.includes(item);
+    });
     return [...sameCategory, ...fallback].slice(0, 4);
   }, [product, products, relatedProductsProp]);
 
@@ -171,11 +241,17 @@ export default function ProductDetails({
           transition={{ duration: prefersReducedMotion ? 0.12 : 0.28 }}
         >
           <div className="details-stage-wrapper">
-            <img
-              src={activeImage}
-              alt={displayTitle}
-              className="details-main-img"
-            />
+            {activeImage ? (
+              <img
+                src={activeImage}
+                alt={displayTitle}
+                className="details-main-img"
+              />
+            ) : (
+              <div className="details-main-img is-placeholder" aria-hidden="true">
+                {displayTitle}
+              </div>
+            )}
 
             {galleryImages.length > 1 && (
               <div className="details-thumbs">
@@ -313,21 +389,23 @@ export default function ProductDetails({
                 </span>
               </button>
 
-              <button
-                type="button"
-                className={`btn-outline ${wishlisted ? "is-wishlisted" : ""}`}
-                aria-pressed={wishlisted}
-                onClick={() => onToggleWishlist?.(product)}
-              >
-                <Heart
-                  size={16}
-                  aria-hidden="true"
-                  fill={wishlisted ? "currentColor" : "none"}
-                />
-                <span>
-                  {wishlisted ? "SAVED IN WISHLIST" : "SAVE TO WISHLIST"}
-                </span>
-              </button>
+              {!isAdmin && (
+                <button
+                  type="button"
+                  className={`btn-outline ${wishlisted ? "is-wishlisted" : ""}`}
+                  aria-pressed={wishlisted}
+                  onClick={() => onToggleWishlist?.(product)}
+                >
+                  <Heart
+                    size={16}
+                    aria-hidden="true"
+                    fill={wishlisted ? "currentColor" : "none"}
+                  />
+                  <span>
+                    {wishlisted ? "SAVED IN WISHLIST" : "SAVE TO WISHLIST"}
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="details-notes">
@@ -361,8 +439,11 @@ export default function ProductDetails({
             <h2>Companion Atelier Pieces</h2>
             <div className="related-grid">
               {relatedProducts.map((item) => {
-                const itemKey = item.id || item.slug || item.productId;
+                const itemKey =
+                  item.id || item.slug || item.productId || item._id;
                 const itemTitle = item.title || item.name || "Untitled Piece";
+                const itemImg =
+                  item.image || item.images?.[0] || item.variants?.[0]?.image || "";
                 return (
                   <button
                     key={itemKey}
@@ -370,12 +451,14 @@ export default function ProductDetails({
                     className="related-card"
                     onClick={() => onOpenProduct?.(item)}
                   >
-                    <img
-                      src={item.image || item.images?.[0]}
-                      alt={itemTitle}
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    {itemImg && (
+                      <img
+                        src={itemImg}
+                        alt={itemTitle}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    )}
                     <div>
                       <span>{itemTitle}</span>
                       <span className="product-price">

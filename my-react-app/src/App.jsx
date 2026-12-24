@@ -294,6 +294,14 @@ export default function App() {
     verifyRoleFromServer();
   }, [auth.user, verifyRoleFromServer]);
 
+  // Ensure customer-only drawers stay closed for admin sessions.
+  useEffect(() => {
+    if (isAdmin) {
+      setIsWishlistOpen(false);
+      setIsOrdersOpen(false);
+    }
+  }, [isAdmin]);
+
   const loadAdminData = useCallback(async () => {
     if (!effectiveUser || effectiveUser.role !== "admin") {
       return;
@@ -1228,8 +1236,12 @@ export default function App() {
         activeView={activeView}
         onNavigate={handleNavigate}
         onOpenSearch={() => setIsSearchOpen(true)}
-        onOpenWishlist={() => setIsWishlistOpen(true)}
-        onOpenOrders={() => setIsOrdersOpen(true)}
+        onOpenWishlist={() => {
+          if (!isAdmin) setIsWishlistOpen(true);
+        }}
+        onOpenOrders={() => {
+          if (!isAdmin) setIsOrdersOpen(true);
+        }}
         onOpenCart={() => setIsCartOpen(true)}
         onOpenAuth={(mode = "login") => {
           setPendingCheckout(null);
@@ -1244,6 +1256,7 @@ export default function App() {
           auth.logout();
           setVerifiedUser(null);
           setIsOrdersOpen(false);
+          setIsWishlistOpen(false);
           triggerToast("Logged out of Sisterhood Atelier");
         }}
         user={effectiveUser}
@@ -1384,28 +1397,32 @@ export default function App() {
         }}
       />
 
-      <WishlistDrawer
-        isOpen={isWishlistOpen}
-        onClose={() => setIsWishlistOpen(false)}
-        wishlistIds={wishlist.wishlistIds}
-        products={products}
-        onRemove={wishlist.removeFromWishlist}
-        onMoveToBag={(product) => {
-          handleAddToBag(product);
-          setIsWishlistOpen(false);
-          setIsCartOpen(true);
-        }}
-        onOpenProduct={(product) => {
-          setIsWishlistOpen(false);
-          handleOpenProduct(product);
-        }}
-      />
+      {!isAdmin && (
+        <WishlistDrawer
+          isOpen={isWishlistOpen}
+          onClose={() => setIsWishlistOpen(false)}
+          wishlistIds={wishlist.wishlistIds}
+          products={products}
+          onRemove={wishlist.removeFromWishlist}
+          onMoveToBag={(product) => {
+            handleAddToBag(product);
+            setIsWishlistOpen(false);
+            setIsCartOpen(true);
+          }}
+          onOpenProduct={(product) => {
+            setIsWishlistOpen(false);
+            handleOpenProduct(product);
+          }}
+        />
+      )}
 
-      <OrdersDrawer
-        open={isOrdersOpen}
-        onClose={() => setIsOrdersOpen(false)}
-        user={effectiveUser}
-      />
+      {!isAdmin && (
+        <OrdersDrawer
+          open={isOrdersOpen}
+          onClose={() => setIsOrdersOpen(false)}
+          user={effectiveUser}
+        />
+      )}
 
       <SearchOverlay
         isOpen={isSearchOpen}

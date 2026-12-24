@@ -269,7 +269,7 @@ export default function Navbar({
               </button>
             )}
 
-            {user && (
+            {user && !isAdmin && (
               <button
                 type="button"
                 className="icon-nav-btn"
@@ -291,22 +291,24 @@ export default function Navbar({
               <Search size={17} aria-hidden="true" />
             </button>
 
-            <button
-              type="button"
-              className="icon-nav-btn"
-              onClick={() => onOpenWishlist?.()}
-              aria-label={
-                safeWishlistCount > 0
-                  ? `Open wishlist (${safeWishlistCount} saved)`
-                  : "Open wishlist"
-              }
-              title="Wishlist"
-            >
-              <Heart size={17} aria-hidden="true" />
-              {safeWishlistCount > 0 && (
-                <span className="nav-badge-count">{safeWishlistCount}</span>
-              )}
-            </button>
+            {!isAdmin && (
+              <button
+                type="button"
+                className="icon-nav-btn"
+                onClick={() => onOpenWishlist?.()}
+                aria-label={
+                  safeWishlistCount > 0
+                    ? `Open wishlist (${safeWishlistCount} saved)`
+                    : "Open wishlist"
+                }
+                title="Wishlist"
+              >
+                <Heart size={17} aria-hidden="true" />
+                {safeWishlistCount > 0 && (
+                  <span className="nav-badge-count">{safeWishlistCount}</span>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -410,16 +412,18 @@ export default function Navbar({
 
               {user ? (
                 <>
-                  <button
-                    type="button"
-                    className="btn-outline full-width"
-                    onClick={() => {
-                      setMobileOpen(false);
-                      onOpenOrders?.();
-                    }}
-                  >
-                    <Package size={15} aria-hidden="true" /> My Orders
-                  </button>
+                  {!isAdmin && (
+                    <button
+                      type="button"
+                      className="btn-outline full-width"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onOpenOrders?.();
+                      }}
+                    >
+                      <Package size={15} aria-hidden="true" /> My Orders
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-outline full-width"
@@ -455,16 +459,20 @@ export default function Navbar({
               >
                 <Search size={15} aria-hidden="true" /> Search Pieces
               </button>
-              <button
-                type="button"
-                className="btn-outline full-width"
-                onClick={() => {
-                  setMobileOpen(false);
-                  onOpenWishlist?.();
-                }}
-              >
-                <Heart size={15} aria-hidden="true" /> Wishlist ({safeWishlistCount})
-              </button>
+
+              {!isAdmin && (
+                <button
+                  type="button"
+                  className="btn-outline full-width"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onOpenWishlist?.();
+                  }}
+                >
+                  <Heart size={15} aria-hidden="true" /> Wishlist ({safeWishlistCount})
+                </button>
+              )}
+
               <button
                 type="button"
                 className="btn-primary-gold full-width"

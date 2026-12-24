@@ -55,6 +55,7 @@ export default function Home({
   onAddToBag,
   onToggleWishlist,
   isWishlisted,
+  isAdmin = false,
   onNavigateCollections,
   onNavigate,
   scrollTarget = null,
@@ -69,7 +70,10 @@ export default function Home({
     );
   }, [products]);
 
-  const lookbookItems = useMemo(() => activeProducts.slice(0, 8), [activeProducts]);
+  const lookbookItems = useMemo(
+    () => activeProducts.slice(0, 8),
+    [activeProducts]
+  );
 
   const featuredProducts = useMemo(() => {
     const normalizedFilter = String(activeFilter || "All").trim().toLowerCase();
@@ -115,6 +119,7 @@ export default function Home({
   const [orbitAngle, setOrbitAngle] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
+  const angleRef = useRef(0);
   const dragStateRef = useRef({
     active: false,
     startX: 0,
@@ -156,15 +161,13 @@ export default function Home({
       lastTime = now;
 
       if (!dragStateRef.current.active) {
-        setOrbitAngle((prev) => {
-          const next = normalizeAngle(prev + dt * 11);
-          if (count > 0) {
-            const activeIdx =
-              Math.round(((360 - next) % 360) / stepAngle) % count;
-            setSelectedIndex(activeIdx);
-          }
-          return next;
-        });
+        const nextAngle = normalizeAngle(angleRef.current + dt * 11);
+        angleRef.current = nextAngle;
+        setOrbitAngle(nextAngle);
+
+        const activeIdx =
+          Math.round(((360 - nextAngle) % 360) / stepAngle) % count;
+        setSelectedIndex((prev) => (prev === activeIdx ? prev : activeIdx));
       }
 
       rafId = requestAnimationFrame(tick);
@@ -179,8 +182,9 @@ export default function Home({
   const focusLookbookIndex = (index) => {
     if (count === 0) return;
     const wrapped = ((index % count) + count) % count;
-    setSelectedIndex(wrapped);
     const targetAngle = normalizeAngle(-(wrapped * stepAngle));
+    angleRef.current = targetAngle;
+    setSelectedIndex(wrapped);
     setOrbitAngle(targetAngle);
   };
 
@@ -189,7 +193,7 @@ export default function Home({
     dragStateRef.current = {
       active: true,
       startX: e.clientX,
-      startAngle: orbitAngle,
+      startAngle: angleRef.current,
       moved: false,
     };
     setIsDragging(true);
@@ -202,10 +206,12 @@ export default function Home({
       dragStateRef.current.moved = true;
     }
     const nextAngle = normalizeAngle(dragStateRef.current.startAngle + dx * 0.42);
+    angleRef.current = nextAngle;
     setOrbitAngle(nextAngle);
+
     const activeIdx =
       Math.round(((360 - nextAngle) % 360) / stepAngle) % count;
-    setSelectedIndex(activeIdx);
+    setSelectedIndex((prev) => (prev === activeIdx ? prev : activeIdx));
   };
 
   const handlePointerUp = () => {
@@ -405,7 +411,7 @@ export default function Home({
                   onOpenProduct={onOpenProduct}
                   onQuickView={onQuickView}
                   onAddToBag={onAddToBag}
-                  onToggleWishlist={onToggleWishlist}
+                  onToggleWishlist={isAdmin ? undefined : onToggleWishlist}
                   isWishlisted={
                     typeof isWishlisted === "function"
                       ? Boolean(isWishlisted(productKey))
