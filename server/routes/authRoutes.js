@@ -2,12 +2,46 @@ import express from "express";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
 import User from "../models/User.js";
 import { protect } from "../middleware/auth.js";
+import { sendPasswordResetEmail } from "../utils/mailer.js";
 
 const router = express.Router();
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many registration attempts. Please try again later." },
+});
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many login attempts. Please try again in 15 minutes." },
+});
+
+const forgotPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many reset requests. Please try again in 15 minutes." },
+});
+
+const resetPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many password reset attempts. Please try again in 15 minutes." },
+});
 
 function hashToken(rawToken) {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -39,7 +73,7 @@ function formatUser(user) {
   };
 }
 
-router.post("/register", async (req, res, next) => {
+router.post("/register", registerLimiter, async (req, res, next) => {
   try {
     const { name, email, password, phone = "" } = req.body || {};
 
@@ -96,7 +130,6 @@ router.post("/register", async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Explicitly lock role to "customer" so callers cannot self-promote via body.
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
@@ -124,7 +157,7 @@ router.post("/register", async (req, res, next) => {
   }
 });
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginLimiter, async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
 
@@ -184,7 +217,7 @@ router.post("/login", async (req, res, next) => {
   }
 });
 
-router.post("/forgot-password", async (req, res, next) => {
+router.post("/forgot-password", forgotPasswordLimiter, async (req, res, next) => {
   try {
     const { email } = req.body || {};
 
@@ -203,7 +236,6 @@ router.post("/forgot-password", async (req, res, next) => {
 
     const user = await User.findOne({ email: normalizedEmail });
 
-    // Always return generic 200 to prevent account enumeration
     if (!user || user.isActive === false || user.disabled === true) {
       return res.status(200).json({
         message: "If an account exists for that email, a reset link has been sent.",
@@ -218,7 +250,16 @@ router.post("/forgot-password", async (req, res, next) => {
     const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "");
     const resetUrl = `${clientUrl}/?resetToken=${rawToken}`;
 
-    // Replace with Nodemailer / Resend in production; keep dev logging guarded
+    try {
+      await sendPasswordResetEmail({
+        to: user.email,
+        name: user.name,
+        resetUrl,
+      });
+    } catch (mailError) {
+      console.error("Failed to send reset email:", mailError?.message || mailError);
+    }
+
     if (process.env.NODE_ENV !== "production") {
       console.info(`[DEV] Password reset link for ${normalizedEmail}: ${resetUrl}`);
     }
@@ -231,7 +272,7 @@ router.post("/forgot-password", async (req, res, next) => {
   }
 });
 
-router.post("/reset-password", async (req, res, next) => {
+router.post("/reset-password", resetPasswordLimiter, async (req, res, next) => {
   try {
     const { token, password } = req.body || {};
 

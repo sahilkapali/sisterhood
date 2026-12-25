@@ -7,6 +7,7 @@ import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
 
 import { connectDB } from "./config/db.js";
+import { verifyMailerConnection } from "./utils/mailer.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
@@ -70,6 +71,7 @@ const corsOptions = {
   allowedHeaders: [
     "Content-Type",
     "Authorization",
+    "Idempotency-Key",
   ],
 
   credentials: true,
@@ -101,6 +103,17 @@ const credentialLimiter = rateLimit({
   },
 });
 
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many password reset requests. Please try again in 15 minutes.",
+  },
+});
+
 app.use("/api", globalApiLimiter);
 
 app.use(express.json({ limit: "1mb" }));
@@ -117,9 +130,11 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Strict rate limit only on login and register; /auth/me stays on globalApiLimiter
+// Strict rate limit on auth mutations; /auth/me stays on globalApiLimiter
 app.use("/api/auth/login", credentialLimiter);
 app.use("/api/auth/register", credentialLimiter);
+app.use("/api/auth/forgot-password", passwordResetLimiter);
+app.use("/api/auth/reset-password", passwordResetLimiter);
 
 // API routes
 app.use("/api/auth", authRoutes);
@@ -159,6 +174,19 @@ app.use((err, req, res, next) => {
 async function startServer() {
   try {
     await connectDB();
+
+    verifyMailerConnection()
+      .then((verified) => {
+        if (verified) {
+          console.log("SMTP mailer verified and ready.");
+        }
+      })
+      .catch((mailErr) => {
+        console.warn(
+          "SMTP mailer verification failed (reset emails may fail):",
+          mailErr?.message || mailErr
+        );
+      });
 
     const server = app.listen(PORT, "0.0.0.0", () => {
       console.log(`Sisterhood API listening on port ${PORT}`);

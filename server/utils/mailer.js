@@ -26,6 +26,27 @@ function getTransporter() {
   return cachedTransporter;
 }
 
+function escapeHtml(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeResetUrl(rawUrl = "") {
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 export async function verifyMailerConnection() {
   const transporter = getTransporter();
   if (!transporter) return false;
@@ -35,6 +56,12 @@ export async function verifyMailerConnection() {
 
 export async function sendPasswordResetEmail({ to, name, resetUrl }) {
   const transporter = getTransporter();
+  const safeUrl = sanitizeResetUrl(resetUrl);
+
+  if (!safeUrl) {
+    throw new Error("Invalid password reset URL.");
+  }
+
   const from =
     process.env.MAIL_FROM?.trim() ||
     `"Sisterhood Atelier" <${process.env.SMTP_USER}>`;
@@ -42,18 +69,20 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
   if (!transporter) {
     if (process.env.NODE_ENV !== "production") {
       console.info(
-        `[MAILER DISABLED - DEV] Reset URL for ${to}: ${resetUrl}`
+        `[MAILER DISABLED - DEV] Reset URL for ${to}: ${safeUrl}`
       );
     }
     return { delivered: false, reason: "smtp_not_configured" };
   }
 
-  const safeName = String(name || "Member").replace(/[<>&"]/g, "");
+  const safeName = escapeHtml(String(name || "Member").trim() || "Member");
+  const escapedHref = escapeHtml(safeUrl);
+
   const text = [
     `Hello ${safeName},`,
     "",
     "We received a request to reset your Sisterhood Atelier password.",
-    `Reset your password (valid for 15 minutes): ${resetUrl}`,
+    `Reset your password (valid for 15 minutes): ${safeUrl}`,
     "",
     "If you did not request this, you can safely ignore this email.",
   ].join("\n");
@@ -68,12 +97,12 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
         Hello ${safeName}, click below to choose a new password. This link expires in <strong>15 minutes</strong>.
       </p>
       <p style="margin:22px 0;">
-        <a href="${resetUrl}" style="display:inline-block; background:#d7ae68; color:#14110f; text-decoration:none; font-weight:600; padding:12px 20px; border-radius:6px;">
+        <a href="${escapedHref}" style="display:inline-block; background:#d7ae68; color:#14110f; text-decoration:none; font-weight:600; padding:12px 20px; border-radius:6px;">
           Reset Password
         </a>
       </p>
       <p style="font-size:12px; color:rgba(245,239,230,0.65); word-break:break-all;">
-        Or paste this link: ${resetUrl}
+        Or paste this link: ${escapedHref}
       </p>
     </div>
   `;
