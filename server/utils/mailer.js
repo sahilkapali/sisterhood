@@ -1,31 +1,3 @@
-import nodemailer from "nodemailer";
-
-let cachedTransporter = null;
-
-function getTransporter() {
-  if (cachedTransporter) return cachedTransporter;
-
-  const host = process.env.SMTP_HOST?.trim();
-  const port = Number(process.env.SMTP_PORT || 587);
-  const secure =
-    process.env.SMTP_SECURE === "true" || port === 465;
-  const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASS?.trim();
-
-  if (!host || !user || !pass) {
-    return null;
-  }
-
-  cachedTransporter = nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user, pass },
-  });
-
-  return cachedTransporter;
-}
-
 function escapeHtml(value = "") {
   return String(value)
     .replace(/&/g, "&amp;")
@@ -47,32 +19,59 @@ function sanitizeResetUrl(rawUrl = "") {
   }
 }
 
-export async function verifyMailerConnection() {
-  const transporter = getTransporter();
-  if (!transporter) return false;
-  await transporter.verify();
-  return true;
-}
-
-export async function sendPasswordResetEmail({ to, name, resetUrl }) {
-  const transporter = getTransporter();
-  const safeUrl = sanitizeResetUrl(resetUrl);
-
-  if (!safeUrl) {
-    throw new Error("Invalid password reset URL.");
+function getResendConfig() {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    return null;
   }
 
   const from =
     process.env.MAIL_FROM?.trim() ||
-    `"Sisterhood Atelier" <${process.env.SMTP_USER}>`;
+    "Sisterhood Atelier <onboarding@resend.dev>";
 
-  if (!transporter) {
+  return { apiKey, from };
+}
+
+export async function verifyMailerConnection() {
+  const config = getResendConfig();
+  if (!config) return false;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch("https://api.resend.com/domains", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Resend verification failed with HTTP ${res.status}`);
+    }
+
+    return true;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function sendPasswordResetEmail({ to, name, resetUrl }) {
+  const safeUrl = sanitizeResetUrl(resetUrl);
+  if (!safeUrl) {
+    throw new Error("Invalid password reset URL.");
+  }
+
+  const config = getResendConfig();
+  if (!config) {
     if (process.env.NODE_ENV !== "production") {
       console.info(
         `[MAILER DISABLED - DEV] Reset URL for ${to}: ${safeUrl}`
       );
     }
-    return { delivered: false, reason: "smtp_not_configured" };
+    return { delivered: false, reason: "resend_not_configured" };
   }
 
   const safeName = escapeHtml(String(name || "Member").trim() || "Member");
@@ -107,13 +106,33 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
     </div>
   `;
 
-  const info = await transporter.sendMail({
-    from,
-    to,
-    subject: "Reset your Sisterhood Atelier password",
-    text,
-    html,
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
 
-  return { delivered: true, messageId: info.messageId };
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: config.from,
+        to: [to],
+        subject: "Reset your Sisterhood Atelier password",
+        text,
+        html,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.message || `Resend send failed with HTTP ${res.status}`);
+    }
+
+    return { delivered: true, messageId: data?.id || null };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
