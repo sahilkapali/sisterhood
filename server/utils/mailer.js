@@ -136,3 +136,80 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
     clearTimeout(timeout);
   }
 }
+
+export async function sendFeedbackEmail({ name, email, rating, message }) {
+  const config = getResendConfig();
+  const recipient = process.env.FEEDBACK_TO_EMAIL?.trim() || "sahilkapali@gmail.com";
+
+  if (!config) {
+    if (process.env.NODE_ENV !== "production") {
+      console.info(
+        `[FEEDBACK - DEV] From: ${name} <${email}> | Rating: ${rating}/5 | ${message}`
+      );
+    }
+    return { delivered: false, reason: "resend_not_configured" };
+  }
+
+  const safeName = escapeHtml(String(name || "Anonymous").trim() || "Anonymous");
+  const safeEmail = escapeHtml(String(email || "Not provided").trim() || "Not provided");
+  const safeRating = Number.isFinite(Number(rating)) ? Number(rating) : 5;
+  const cleanMessage = String(message || "").trim();
+  const safeMessage = escapeHtml(cleanMessage).replace(/\n/g, "<br/>");
+  const replyTo =
+    email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())
+      ? String(email).trim().toLowerCase()
+      : undefined;
+
+  const text = [
+    "New Sisterhood Website Feedback",
+    `Name: ${safeName}`,
+    `Email: ${safeEmail}`,
+    `Rating: ${safeRating}/5`,
+    "",
+    cleanMessage,
+  ].join("\n");
+
+  const html = `
+    <div style="font-family: Georgia, serif; background:#14110f; color:#f5efe6; padding:24px; border-radius:10px; max-width:520px;">
+      <p style="letter-spacing:0.14em; font-size:11px; color:#d7ae68; text-transform:uppercase; margin:0 0 8px;">
+        Sisterhood Feedback
+      </p>
+      <p style="margin:6px 0;"><strong>Name:</strong> ${safeName}</p>
+      <p style="margin:6px 0;"><strong>Email:</strong> ${safeEmail}</p>
+      <p style="margin:6px 0;"><strong>Rating:</strong> ${safeRating} / 5</p>
+      <hr style="border:none; border-top:1px solid rgba(215,174,104,0.25); margin:16px 0;" />
+      <p style="font-size:14px; line-height:1.6; color:rgba(245,239,230,0.9);">${safeMessage}</p>
+    </div>
+  `;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: config.from,
+        to: [recipient],
+        reply_to: replyTo,
+        subject: `Sisterhood Feedback (${safeRating}/5) from ${safeName}`,
+        text,
+        html,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.message || `Resend send failed with HTTP ${res.status}`);
+    }
+
+    return { delivered: true, messageId: data?.id || null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

@@ -21,6 +21,7 @@ export default function Footer({
   onNavigate,
   onSelectCollection,
   onShowToast,
+  onOpenFeedback,
 }) {
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
@@ -194,7 +195,6 @@ export default function Footer({
           <div className="ml-dhaka-divider" aria-hidden="true" />
 
           <div className="ml-footer-grid">
-            {/* Brand Column */}
             <div className="ml-footer-col">
               <div>
                 <strong className="ml-brand-title">SISTERHOOD</strong>
@@ -232,10 +232,16 @@ export default function Footer({
                 >
                   About Us
                 </button>
+                <button
+                  type="button"
+                  className="ml-footer-pill"
+                  onClick={() => onOpenFeedback?.()}
+                >
+                  Feedback
+                </button>
               </div>
             </div>
 
-            {/* Collections Column */}
             <div className="ml-footer-col">
               <h4>Collections</h4>
               {COLLECTION_LINKS.map((item) => (
@@ -251,7 +257,6 @@ export default function Footer({
               ))}
             </div>
 
-            {/* Boutiques Column */}
             <div className="ml-footer-col">
               <h4>Boutiques</h4>
               <div className="ml-footer-detail">
@@ -283,7 +288,6 @@ export default function Footer({
               </a>
             </div>
 
-            {/* Dispatch Column */}
             <div className="ml-footer-col">
               <h4>Atelier Dispatch</h4>
               <p className="ml-footer-copy">

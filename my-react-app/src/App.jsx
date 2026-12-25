@@ -12,7 +12,7 @@ import {
   useReducedMotion,
 } from "framer-motion";
 
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, MessageSquarePlus, X } from "lucide-react";
 
 import Navbar from "./components/Navbar.jsx";
 import Home from "./pages/Home.jsx";
@@ -25,6 +25,7 @@ import OrdersDrawer from "./components/OrdersDrawer.jsx";
 import SearchOverlay from "./components/SearchOverlay.jsx";
 import AuthModal from "./components/AuthModal.jsx";
 import ResetPasswordModal from "./components/ResetPasswordModal.jsx";
+import FeedbackForm from "./components/FeedbackForm.jsx";
 import Footer from "./components/Footer.jsx";
 
 import { useProducts } from "./hooks/useProduct.js";
@@ -191,6 +192,7 @@ export default function App() {
   const [isWishlistOpen, setIsWishlistOpen] = useState(false);
   const [isOrdersOpen, setIsOrdersOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -219,21 +221,17 @@ export default function App() {
     requireForAdmin: false,
   });
 
-  // Server-verified role state (never rely solely on stale localStorage).
   const [verifiedUser, setVerifiedUser] = useState(null);
   const [roleVerifying, setRoleVerifying] = useState(false);
 
-  // Admin panel state (isolated from storefront).
   const [adminOrders, setAdminOrders] = useState([]);
   const [adminProducts, setAdminProducts] = useState([]);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState("");
   const [adminStatusFilter, setAdminStatusFilter] = useState("all");
 
-  // Inline edits keyed by product _id: { priceNpr, stock }
   const [productDrafts, setProductDrafts] = useState({});
 
-  // Create-product form state (strictly contract categories + NPR >= 100)
   const [newProductForm, setNewProductForm] = useState({
     title: "",
     slug: "",
@@ -296,7 +294,6 @@ export default function App() {
     }
   }, []);
 
-  // Reconcile role from /api/auth/me using the canonical sisterhood_jwt token.
   const verifyRoleFromServer = useCallback(async () => {
     const token = getAuthToken();
 
@@ -331,7 +328,6 @@ export default function App() {
     verifyRoleFromServer();
   }, [auth.user, verifyRoleFromServer]);
 
-  // Ensure customer-only drawers stay closed for admin sessions.
   useEffect(() => {
     if (isAdmin) {
       setIsWishlistOpen(false);
@@ -419,7 +415,6 @@ export default function App() {
     };
   }, [adminOrders, adminProducts]);
 
-  // Resolve the initially requested product after products load.
   useEffect(() => {
     if (initialState.view !== "product") return;
 
@@ -449,7 +444,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Handle page scrolling (disabled inside admin console).
   useEffect(() => {
     if (isAdminPanelActive || !pendingScroll) return;
 
@@ -505,7 +499,6 @@ export default function App() {
     };
   }, [activeView, isAdminPanelActive, pendingScroll, prefersReducedMotion]);
 
-  // Browser back/forward navigation.
   useEffect(() => {
     const handleHashChange = () => {
       const parsed = parseHashRoute(window.location.hash || "");
@@ -517,6 +510,7 @@ export default function App() {
         setIsWishlistOpen(false);
         setIsOrdersOpen(false);
         setIsSearchOpen(false);
+        setFeedbackOpen(false);
         return;
       }
 
@@ -569,6 +563,7 @@ export default function App() {
       setIsWishlistOpen(false);
       setIsOrdersOpen(false);
       setIsSearchOpen(false);
+      setFeedbackOpen(false);
 
       const freshUser = await verifyRoleFromServer();
       if (!freshUser || freshUser.role !== "admin") {
@@ -812,7 +807,6 @@ export default function App() {
     [newProductForm, loadAdminData, triggerToast]
   );
 
-  // Submit orders to the backend with idempotency key and COD-only guard.
   const finalizeOrder = useCallback(
     async (draftOrder) => {
       if (!draftOrder || cart.items.length === 0) return;
@@ -943,7 +937,6 @@ export default function App() {
       .slice(0, 4);
   }, [products, selectedProduct]);
 
-  // Separate Admin Console shell (no customer Navbar, CartDrawer, WishlistDrawer, or Footer).
   if (isAdminPanelActive) {
     return (
       <div className="admin-shell">
@@ -1410,7 +1403,54 @@ export default function App() {
       <Footer
         onNavigate={handleNavigate}
         onNavigateCollections={handleNavigateCollections}
+        onShowToast={triggerToast}
+        onOpenFeedback={() => setFeedbackOpen(true)}
       />
+
+      {!feedbackOpen && (
+        <motion.button
+          type="button"
+          onClick={() => setFeedbackOpen(true)}
+          aria-label="Open feedback form"
+          title="Feedback"
+          initial={prefersReducedMotion ? false : { scale: 0.9, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          whileHover={prefersReducedMotion ? undefined : { scale: 1.08 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+          style={{
+            position: "fixed",
+            left: "20px",
+            bottom: "20px",
+            zIndex: 9990,
+            width: "52px",
+            height: "52px",
+            borderRadius: "9999px",
+            backgroundColor: "#14110f",
+            color: "#d7ae68",
+            border: "1px solid rgba(215, 174, 104, 0.7)",
+            boxShadow: "0 12px 28px rgba(0, 0, 0, 0.45)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "2px",
+            cursor: "pointer",
+          }}
+        >
+          <MessageSquarePlus size={16} aria-hidden="true" />
+          <span
+            style={{
+              fontSize: "8px",
+              fontWeight: 700,
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+              lineHeight: 1,
+            }}
+          >
+            Feedback
+          </span>
+        </motion.button>
+      )}
 
       <ProductQuickView
         product={quickViewProduct}
@@ -1506,6 +1546,110 @@ export default function App() {
         onClose={handleCloseResetModal}
         onToast={triggerToast}
       />
+
+      <AnimatePresence>
+        {feedbackOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send Feedback"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0.12 : 0.18 }}
+            onClick={() => setFeedbackOpen(false)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 9999,
+              display: "flex",
+              alignItems: "flex-end",
+              justifyContent: "flex-start",
+              padding: "20px",
+              backgroundColor: "rgba(0, 0, 0, 0.65)",
+            }}
+          >
+            <motion.div
+              initial={
+                prefersReducedMotion
+                  ? false
+                  : { opacity: 0, scale: 0.55, y: 24, x: -12 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0, x: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, scale: 0.7, y: 18, x: -8 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.12 }
+                  : { type: "spring", stiffness: 420, damping: 26 }
+              }
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "100%",
+                maxWidth: "420px",
+                maxHeight: "85vh",
+                overflowY: "auto",
+                borderRadius: "14px",
+                backgroundColor: "#14110f",
+                color: "#f5efe6",
+                border: "1px solid rgba(215, 174, 104, 0.4)",
+                padding: "22px",
+                boxShadow: "0 24px 60px rgba(0, 0, 0, 0.65)",
+                transformOrigin: "bottom left",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "14px",
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.16em",
+                      color: "#d7ae68",
+                    }}
+                  >
+                    Sisterhood Atelier
+                  </div>
+                  <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 500 }}>
+                    Share Feedback
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFeedbackOpen(false)}
+                  aria-label="Close feedback modal"
+                  style={{
+                    padding: "6px",
+                    borderRadius: "8px",
+                    background: "transparent",
+                    color: "rgba(245, 239, 230, 0.75)",
+                    border: "1px solid rgba(245, 239, 230, 0.15)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <FeedbackForm
+                onSubmitted={(msg) => {
+                  triggerToast(msg || "Thank you! Your feedback has been sent.");
+                }}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {toastMessage && (

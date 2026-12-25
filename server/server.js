@@ -10,6 +10,7 @@ import { connectDB } from "./config/db.js";
 import { verifyMailerConnection } from "./utils/mailer.js";
 
 import authRoutes from "./routes/authRoutes.js";
+import feedbackRoutes from "./routes/feedbackRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import adminOrderRoutes from "./routes/adminOrderRoutes.js";
@@ -138,6 +139,8 @@ app.use("/api/auth/reset-password", passwordResetLimiter);
 
 // API routes
 app.use("/api/auth", authRoutes);
+
+app.use("/api/feedback", feedbackRoutes);
 
 app.use("/api/products", productRoutes);
 
